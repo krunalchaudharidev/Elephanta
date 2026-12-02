@@ -17,6 +17,9 @@ public class CartService : ICartService
     public Task<CartEntity?> GetCartAsync(Guid? userId, string? sessionId)
         => _repository.GetCartAsync(userId, sessionId);
 
+    public Task DeleteCartAsync(Guid cartId)
+        => _repository.DeleteCartAsync(cartId);
+
     public Task<CartEntity> GetOrCreateCartAsync(Guid? userId, string? sessionId)
         => _repository.GetOrCreateCartAsync(userId, sessionId);
 
@@ -42,4 +45,48 @@ public class CartService : ICartService
         => _repository.GetItemsAsync(cartId, pageNumber, pageSize);
 
     public Task UpdateItemAsync(CartItem item) => _repository.UpdateItemAsync(item);
+
+    public bool TryCalculateCouponDiscount(Offer? offer, decimal subtotal, DateTime now, out decimal discount, out string? error)
+    {
+        discount = 0m;
+        error = null;
+
+        if (offer == null || !offer.IsActive || offer.IsDeleted || offer.StartDate > now || offer.EndDate < now)
+        {
+            error = "The applied coupon is invalid, inactive, or expired.";
+            return false;
+        }
+
+        if (offer.UsageLimit.HasValue && offer.UsageCount >= offer.UsageLimit.Value)
+        {
+            error = "The applied coupon has reached its usage limit.";
+            return false;
+        }
+
+        if (offer.MinimumOrderAmount.HasValue && subtotal < offer.MinimumOrderAmount.Value)
+        {
+            error = $"The minimum order amount for this coupon is {offer.MinimumOrderAmount.Value:F2}.";
+            return false;
+        }
+
+        var normalizedType = offer.DiscountType.Replace(" ", string.Empty).Trim().ToLowerInvariant();
+        var calculatedDiscount = normalizedType switch
+        {
+            "percentage" or "percent" => subtotal * offer.DiscountValue / 100m,
+            "fixed" or "fixedamount" or "amount" => offer.DiscountValue,
+            _ => -1m
+        };
+
+        if (calculatedDiscount < 0m)
+        {
+            error = "The applied coupon has an unsupported discount type.";
+            return false;
+        }
+
+        if (offer.MaximumDiscountAmount.HasValue)
+            calculatedDiscount = Math.Min(calculatedDiscount, offer.MaximumDiscountAmount.Value);
+
+        discount = Math.Clamp(calculatedDiscount, 0m, subtotal);
+        return true;
+    }
 }

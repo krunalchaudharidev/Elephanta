@@ -28,6 +28,14 @@ public class ProductRequest
     [Range(0, double.MaxValue)]
     public decimal? CompareAtPrice { get; set; }
 
+    public decimal? PackageLength { get; set; }
+
+    public decimal? PackageBreadth { get; set; }
+
+    public decimal? PackageHeight { get; set; }
+
+    public decimal? GrossWeight { get; set; }
+
     [Range(0, int.MaxValue)]
     public int StockQuantity { get; set; }
 
@@ -65,6 +73,14 @@ public class ProductUpdateRequest
     [Range(0, double.MaxValue)]
     public decimal? CompareAtPrice { get; set; }
 
+    public decimal? PackageLength { get; set; }
+
+    public decimal? PackageBreadth { get; set; }
+
+    public decimal? PackageHeight { get; set; }
+
+    public decimal? GrossWeight { get; set; }
+
     [Range(0, int.MaxValue)]
     public int? StockQuantity { get; set; }
 
@@ -99,6 +115,14 @@ public class ProductResponse
     public decimal Price { get; set; }
 
     public decimal? CompareAtPrice { get; set; }
+
+    public decimal? PackageLength { get; set; }
+
+    public decimal? PackageBreadth { get; set; }
+
+    public decimal? PackageHeight { get; set; }
+
+    public decimal? GrossWeight { get; set; }
 
     public int StockQuantity { get; set; }
 

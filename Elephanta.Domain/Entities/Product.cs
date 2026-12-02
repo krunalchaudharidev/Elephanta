@@ -20,6 +20,14 @@ public class Product : BaseEntity
 
     public decimal? CompareAtPrice { get; set; }
 
+    public decimal? PackageLength { get; set; }
+
+    public decimal? PackageBreadth { get; set; }
+
+    public decimal? PackageHeight { get; set; }
+
+    public decimal? GrossWeight { get; set; }
+
     public int StockQuantity { get; set; }
 
     public int ReservedQuantity { get; set; }

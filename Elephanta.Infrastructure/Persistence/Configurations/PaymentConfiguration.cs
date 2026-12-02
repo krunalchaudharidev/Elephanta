@@ -16,6 +16,10 @@ public class PaymentConfiguration : IEntityTypeConfiguration<Payment>
             .IsRequired()
             .HasMaxLength(100);
 
+        builder.Property(x => x.PaymentMethod)
+            .IsRequired()
+            .HasMaxLength(20);
+
         builder.Property(x => x.ProviderReference).HasMaxLength(200);
         builder.Property(x => x.Amount).HasColumnType("decimal(18,4)");
 

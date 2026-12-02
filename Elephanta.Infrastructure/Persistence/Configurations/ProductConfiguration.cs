@@ -32,6 +32,14 @@ public class ProductConfiguration : IEntityTypeConfiguration<Product>
 
         builder.Property(x => x.CompareAtPrice).HasColumnType("numeric");
 
+        builder.Property(x => x.PackageLength).HasColumnType("numeric");
+
+        builder.Property(x => x.PackageBreadth).HasColumnType("numeric");
+
+        builder.Property(x => x.PackageHeight).HasColumnType("numeric");
+
+        builder.Property(x => x.GrossWeight).HasColumnType("numeric");
+
         builder.Property(x => x.StockQuantity).HasColumnType("integer");
 
         builder.Property(x => x.ReservedQuantity)

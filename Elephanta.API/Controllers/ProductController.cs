@@ -292,6 +292,10 @@ public class ProductController : ControllerBase
             Description = req.Description,
             Price = req.Price,
             CompareAtPrice = req.CompareAtPrice,
+            PackageLength = req.PackageLength,
+            PackageBreadth = req.PackageBreadth,
+            PackageHeight = req.PackageHeight,
+            GrossWeight = req.GrossWeight,
             StockQuantity = req.StockQuantity,
             IsActive = req.IsActive,
             IsFeatured = req.IsFeatured,
@@ -333,6 +337,10 @@ public class ProductController : ControllerBase
             Description = added.Description,
             Price = added.Price,
             CompareAtPrice = added.CompareAtPrice,
+            PackageLength = added.PackageLength,
+            PackageBreadth = added.PackageBreadth,
+            PackageHeight = added.PackageHeight,
+            GrossWeight = added.GrossWeight,
             StockQuantity = added.StockQuantity,
             ReservedQuantity = added.ReservedQuantity,
             SoldQuantity = added.SoldQuantity,
@@ -367,6 +375,10 @@ public class ProductController : ControllerBase
         if (req.Description != null) existing.Description = req.Description;
         if (req.Price.HasValue) existing.Price = req.Price.Value;
         if (req.CompareAtPrice.HasValue) existing.CompareAtPrice = req.CompareAtPrice;
+        if (req.PackageLength.HasValue) existing.PackageLength = req.PackageLength;
+        if (req.PackageBreadth.HasValue) existing.PackageBreadth = req.PackageBreadth;
+        if (req.PackageHeight.HasValue) existing.PackageHeight = req.PackageHeight;
+        if (req.GrossWeight.HasValue) existing.GrossWeight = req.GrossWeight;
         if (req.StockQuantity.HasValue) existing.StockQuantity = req.StockQuantity.Value;
         if (req.IsActive.HasValue) existing.IsActive = req.IsActive.Value;
         if (req.IsFeatured.HasValue) existing.IsFeatured = req.IsFeatured.Value;
@@ -461,6 +473,10 @@ public class ProductController : ControllerBase
             Description = p.Description,
             Price = p.Price,
             CompareAtPrice = p.CompareAtPrice,
+            PackageLength = p.PackageLength,
+            PackageBreadth = p.PackageBreadth,
+            PackageHeight = p.PackageHeight,
+            GrossWeight = p.GrossWeight,
             StockQuantity = p.StockQuantity,
             ReservedQuantity = p.ReservedQuantity,
             SoldQuantity = p.SoldQuantity,
@@ -502,6 +518,10 @@ public class ProductController : ControllerBase
             Description = p.Description,
             Price = p.Price,
             CompareAtPrice = p.CompareAtPrice,
+            PackageLength = p.PackageLength,
+            PackageBreadth = p.PackageBreadth,
+            PackageHeight = p.PackageHeight,
+            GrossWeight = p.GrossWeight,
             StockQuantity = p.StockQuantity,
             ReservedQuantity = p.ReservedQuantity,
             SoldQuantity = p.SoldQuantity,
@@ -697,6 +717,10 @@ public class ProductController : ControllerBase
             Description = p.Description,
             Price = p.Price,
             CompareAtPrice = p.CompareAtPrice,
+            PackageLength = p.PackageLength,
+            PackageBreadth = p.PackageBreadth,
+            PackageHeight = p.PackageHeight,
+            GrossWeight = p.GrossWeight,
             StockQuantity = p.StockQuantity,
             ReservedQuantity = p.ReservedQuantity,
             SoldQuantity = p.SoldQuantity,

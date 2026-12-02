@@ -182,7 +182,7 @@ public class CartController : ControllerBase
         if (!string.IsNullOrWhiteSpace(cart.CouponCode))
         {
             var offer = await _offerService.GetOfferByCodeAsync(cart.CouponCode);
-            couponValid = TryCalculateCouponDiscount(offer, subtotal, DateTime.UtcNow, out couponDiscount, out couponError);
+            couponValid = _cartService.TryCalculateCouponDiscount(offer, subtotal, DateTime.UtcNow, out couponDiscount, out couponError);
         }
 
         const decimal shippingCharges = 0m;
@@ -215,7 +215,7 @@ public class CartController : ControllerBase
         var offer = await _offerService.GetOfferByCodeAsync(request.CouponCode.Trim());
         var items = await _cartService.GetItemsAsync(cart.Id);
         var subtotal = items.Sum(item => (item.Product?.Price ?? item.UnitPrice) * item.Quantity);
-        if (!TryCalculateCouponDiscount(offer, subtotal, DateTime.UtcNow, out _, out var couponError))
+        if (!_cartService.TryCalculateCouponDiscount(offer, subtotal, DateTime.UtcNow, out _, out var couponError))
             return BadRequest(new ApiResponse(false, couponError));
 
         cart.OfferId = offer!.Id;
@@ -272,47 +272,4 @@ public class CartController : ControllerBase
         StockQuantity = item.Product?.StockQuantity ?? 0
     };
 
-    private static bool TryCalculateCouponDiscount(Offer? offer, decimal subtotal, DateTime now, out decimal discount, out string? error)
-    {
-        discount = 0m;
-        error = null;
-
-        if (offer == null || !offer.IsActive || offer.IsDeleted || offer.StartDate > now || offer.EndDate < now)
-        {
-            error = "The applied coupon is invalid, inactive, or expired.";
-            return false;
-        }
-
-        if (offer.UsageLimit.HasValue && offer.UsageCount >= offer.UsageLimit.Value)
-        {
-            error = "The applied coupon has reached its usage limit.";
-            return false;
-        }
-
-        if (offer.MinimumOrderAmount.HasValue && subtotal < offer.MinimumOrderAmount.Value)
-        {
-            error = $"The minimum order amount for this coupon is {offer.MinimumOrderAmount.Value:F2}.";
-            return false;
-        }
-
-        var normalizedType = offer.DiscountType.Replace(" ", string.Empty).Trim().ToLowerInvariant();
-        var calculatedDiscount = normalizedType switch
-        {
-            "percentage" or "percent" => subtotal * offer.DiscountValue / 100m,
-            "fixed" or "fixedamount" or "amount" => offer.DiscountValue,
-            _ => -1m
-        };
-
-        if (calculatedDiscount < 0m)
-        {
-            error = "The applied coupon has an unsupported discount type.";
-            return false;
-        }
-
-        if (offer.MaximumDiscountAmount.HasValue)
-            calculatedDiscount = Math.Min(calculatedDiscount, offer.MaximumDiscountAmount.Value);
-
-        discount = Math.Clamp(calculatedDiscount, 0m, subtotal);
-        return true;
-    }
 }

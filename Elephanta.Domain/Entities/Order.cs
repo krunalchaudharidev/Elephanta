@@ -34,7 +34,7 @@ public class Order : BaseEntity
 
     public ICollection<Payment> Payments { get; set; } = new List<Payment>();
 
-    public ICollection<Shipment> Shipments { get; set; } = new List<Shipment>();
+    public ICollection<OrderShipment> OrderShipments { get; set; } = new List<OrderShipment>();
 
     public ICollection<OrderStatusHistory> StatusHistory { get; set; } = new List<OrderStatusHistory>();
 }

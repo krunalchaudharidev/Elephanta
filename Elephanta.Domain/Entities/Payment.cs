@@ -10,6 +10,8 @@ public class Payment : BaseEntity
 
     public string Provider { get; set; } = null!;
 
+    public string PaymentMethod { get; set; } = null!;
+
     public string? ProviderReference { get; set; }
 
     public decimal Amount { get; set; }

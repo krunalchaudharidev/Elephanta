@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <UserSecretsId>6434cebe-c87d-44c7-9632-5ff4b2ef4830</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

@@ -22,6 +22,18 @@ public class CartRepository : ICartRepository
         return FindCartAsync(userId, sessionId);
     }
 
+    public async Task DeleteCartAsync(Guid cartId)
+    {
+        var cart = await _db.Carts.FirstOrDefaultAsync(existingCart => existingCart.Id == cartId);
+        if (cart is null)
+        {
+            return;
+        }
+
+        _db.Carts.Remove(cart);
+        await _db.SaveChangesAsync();
+    }
+
     public async Task<CartEntity> GetOrCreateCartAsync(Guid? userId, string? sessionId)
     {
         ValidateCartOwner(userId, sessionId);

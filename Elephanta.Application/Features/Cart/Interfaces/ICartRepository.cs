@@ -11,6 +11,8 @@ public interface ICartRepository
 {
     Task<CartEntity?> GetCartAsync(Guid? userId, string? sessionId);
 
+    Task DeleteCartAsync(Guid cartId);
+
     Task<CartEntity> GetOrCreateCartAsync(Guid? userId, string? sessionId);
 
     Task UpdateCartAsync(CartEntity cart);

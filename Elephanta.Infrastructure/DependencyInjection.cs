@@ -12,6 +12,10 @@ using Elephanta.Application.Features.Media.Interfaces;
 using Elephanta.Application.Features.WebsiteSettings.Interfaces;
 using Elephanta.Application.Features.Wishlist.Interfaces;
 using Elephanta.Application.Features.CommonFaqs.Interfaces;
+using Elephanta.Application.Features.Shiprocket.Interfaces;
+using Elephanta.Application.Features.Shipments.Interfaces;
+using Elephanta.Application.Features.Orders.Interfaces;
+using Elephanta.Application.Features.Payments.Interfaces;
 
 namespace Elephanta.Infrastructure;
 
@@ -19,6 +23,8 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services)
     {
+        services.AddMemoryCache();
+        services.AddSingleton<IShiprocketAuthService, ShiprocketAuthService>();
         services.AddScoped<ITokenService, JwtTokenService>();
         services.AddScoped<IRefreshTokenService, RefreshTokenService>();
         services.AddScoped<IUserRepository, UserRepository>();
@@ -43,6 +49,11 @@ public static class DependencyInjection
         services.AddScoped<IWebsiteSettingService, WebsiteSettingService>();
         services.AddScoped<ICommonFaqRepository, CommonFaqRepository>();
         services.AddScoped<ICommonFaqService, CommonFaqService>();
+        services.AddScoped<IShiprocketService, ShiprocketService>();
+        services.AddScoped<IOrderShipmentRepository, OrderShipmentRepository>();
+        services.AddScoped<IOrderRepository, OrderRepository>();
+        services.AddScoped<IOrderService, OrderService>();
+        services.AddScoped<IPaymentRepository, PaymentRepository>();
 
         return services;
     }

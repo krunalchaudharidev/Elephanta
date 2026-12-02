@@ -51,7 +51,7 @@ public class ElephantaDbContext : DbContext
     public DbSet<OrderItem> OrderItems { get; set; } = null!;
     public DbSet<OrderAddress> OrderAddresses { get; set; } = null!;
     public DbSet<Payment> Payments { get; set; } = null!;
-    public DbSet<Shipment> Shipments { get; set; } = null!;
+    public DbSet<OrderShipment> OrderShipments { get; set; } = null!;
     public DbSet<OrderStatusHistory> OrderStatusHistories { get; set; } = null!;
     public DbSet<WebsiteSetting> WebsiteSettings { get; set; } = null!;
 
@@ -73,7 +73,7 @@ public class ElephantaDbContext : DbContext
         modelBuilder.ApplyConfiguration(new OrderItemConfiguration());
         modelBuilder.ApplyConfiguration(new OrderAddressConfiguration());
         modelBuilder.ApplyConfiguration(new PaymentConfiguration());
-        modelBuilder.ApplyConfiguration(new ShipmentConfiguration());
+        modelBuilder.ApplyConfiguration(new OrderShipmentConfiguration());
         modelBuilder.ApplyConfiguration(new OrderStatusHistoryConfiguration());
         modelBuilder.ApplyConfiguration(new ProductImageConfiguration());
         modelBuilder.ApplyConfiguration(new ProductConfiguration());
@@ -100,7 +100,7 @@ public class ElephantaDbContext : DbContext
         modelBuilder.Entity<OrderItem>();
         modelBuilder.Entity<OrderAddress>();
         modelBuilder.Entity<Payment>();
-        modelBuilder.Entity<Shipment>();
+        modelBuilder.Entity<OrderShipment>();
         modelBuilder.Entity<OrderStatusHistory>();
         modelBuilder.Entity<ProductImage>();
         modelBuilder.Entity<Product>();

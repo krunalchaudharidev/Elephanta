@@ -581,6 +581,103 @@ namespace Elephanta.Infrastructure.Migrations
                     b.ToTable("OrderItems", (string)null);
                 });
 
+            modelBuilder.Entity("Elephanta.Domain.Entities.OrderShipment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AwbCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<decimal>("BreadthCm")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("CourierCompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CourierName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DeliveredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("EstimatedDeliveryDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("HeightCm")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("InvoiceUrl")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsPickupScheduled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("LabelUrl")
+                        .HasColumnType("text");
+
+                    b.Property<string>("LastWebhookPayload")
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("LengthCm")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("ManifestUrl")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PickupLocation")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset?>("PickupScheduledDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("ShipmentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ShipmentStatus")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<long?>("ShiprocketOrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("TrackingUrl")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("WeightKg")
+                        .HasColumnType("decimal(18,3)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AwbCode");
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("ShipmentId");
+
+                    b.HasIndex("ShiprocketOrderId");
+
+                    b.ToTable("OrderShipments", (string)null);
+                });
+
             modelBuilder.Entity("Elephanta.Domain.Entities.OrderStatusHistory", b =>
                 {
                     b.Property<Guid>("Id")
@@ -647,6 +744,11 @@ namespace Elephanta.Infrastructure.Migrations
                     b.Property<DateTime?>("PaidAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<string>("Provider")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -694,6 +796,9 @@ namespace Elephanta.Infrastructure.Migrations
                     b.Property<string>("Description")
                         .HasColumnType("text");
 
+                    b.Property<decimal?>("GrossWeight")
+                        .HasColumnType("numeric");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -708,6 +813,15 @@ namespace Elephanta.Infrastructure.Migrations
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<decimal?>("PackageBreadth")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal?>("PackageHeight")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal?>("PackageLength")
+                        .HasColumnType("numeric");
 
                     b.Property<decimal>("Price")
                         .HasColumnType("numeric");
@@ -943,49 +1057,6 @@ namespace Elephanta.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("Roles", (string)null);
-                });
-
-            modelBuilder.Entity("Elephanta.Domain.Entities.Shipment", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("Carrier")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTime?>("DeliveredAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<Guid>("OrderId")
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTime?>("ShippedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)");
-
-                    b.Property<string>("TrackingNumber")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("OrderId");
-
-                    b.HasIndex("TrackingNumber");
-
-                    b.ToTable("Shipments", (string)null);
                 });
 
             modelBuilder.Entity("Elephanta.Domain.Entities.User", b =>
@@ -1321,6 +1392,17 @@ namespace Elephanta.Infrastructure.Migrations
                     b.Navigation("Product");
                 });
 
+            modelBuilder.Entity("Elephanta.Domain.Entities.OrderShipment", b =>
+                {
+                    b.HasOne("Elephanta.Domain.Entities.Order", "Order")
+                        .WithMany("OrderShipments")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Order");
+                });
+
             modelBuilder.Entity("Elephanta.Domain.Entities.OrderStatusHistory", b =>
                 {
                     b.HasOne("Elephanta.Domain.Entities.User", null)
@@ -1428,17 +1510,6 @@ namespace Elephanta.Infrastructure.Migrations
                     b.Navigation("User");
                 });
 
-            modelBuilder.Entity("Elephanta.Domain.Entities.Shipment", b =>
-                {
-                    b.HasOne("Elephanta.Domain.Entities.Order", "Order")
-                        .WithMany("Shipments")
-                        .HasForeignKey("OrderId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Order");
-                });
-
             modelBuilder.Entity("Elephanta.Domain.Entities.UserAddress", b =>
                 {
                     b.HasOne("Elephanta.Domain.Entities.User", "User")
@@ -1508,9 +1579,9 @@ namespace Elephanta.Infrastructure.Migrations
 
                     b.Navigation("Items");
 
-                    b.Navigation("Payments");
+                    b.Navigation("OrderShipments");
 
-                    b.Navigation("Shipments");
+                    b.Navigation("Payments");
 
                     b.Navigation("StatusHistory");
                 });
