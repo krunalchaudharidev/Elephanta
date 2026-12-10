@@ -381,6 +381,14 @@ namespace Elephanta.Infrastructure.Migrations
                     b.Property<decimal>("DiscountAmount")
                         .HasColumnType("decimal(18,4)");
 
+                    b.Property<string>("GuestEmail")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("GuestPhoneNumber")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
                     b.Property<Guid>("OfferId")
                         .HasColumnType("uuid");
 
@@ -435,6 +443,9 @@ namespace Elephanta.Infrastructure.Migrations
                         .HasColumnType("character varying(50)");
 
                     b.Property<decimal>("ShippingAmount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("ShippingCost")
                         .HasColumnType("decimal(18,4)");
 
                     b.Property<string>("Status")
@@ -754,9 +765,17 @@ namespace Elephanta.Infrastructure.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("ProviderOrderId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<string>("ProviderReference")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<string>("ProviderSignature")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
 
                     b.Property<string>("Status")
                         .IsRequired()

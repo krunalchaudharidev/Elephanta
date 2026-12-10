@@ -4,7 +4,7 @@ public sealed class PlaceOrderRequest
 {
     public string? GuestEmail { get; set; }
 
-    public Guid? GuestCartId { get; set; }
+    public string? GuestPhone { get; set; }
 
     public CheckoutAddressDto ShippingAddress { get; set; } = null!;
 
@@ -13,10 +13,6 @@ public sealed class PlaceOrderRequest
     public CheckoutAddressDto? BillingAddress { get; set; }
 
     public string PaymentMethod { get; set; } = null!;
-
-    public string? CouponCode { get; set; }
-
-    public int? SelectedCourierCompanyId { get; set; }
 }
 
 public sealed class CheckoutAddressDto

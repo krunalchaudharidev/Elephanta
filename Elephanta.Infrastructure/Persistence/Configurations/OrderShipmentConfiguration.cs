@@ -17,6 +17,7 @@ public class OrderShipmentConfiguration : IEntityTypeConfiguration<OrderShipment
         builder.Property(x => x.PickupLocation).HasMaxLength(200);
         builder.Property(x => x.ShipmentStatus)
             .IsRequired()
+            .HasConversion<string>()
             .HasMaxLength(50);
 
         builder.Property(x => x.WeightKg).HasColumnType("decimal(18,3)");

@@ -14,6 +14,7 @@ public interface IShiprocketService
         CancellationToken cancellationToken = default);
 
     Task<CreateCustomOrderResponse> CreateCustomOrderAsync(
+        Guid? userId,
         string token,
         CreateCustomOrderRequest request,
         CancellationToken cancellationToken = default);
@@ -29,6 +30,7 @@ public interface IShiprocketService
         CancellationToken cancellationToken = default);
 
     Task<RequestShipmentPickupResponse> RequestShipmentPickupAsync(
+        Guid? userId,
         string token,
         RequestShipmentPickupRequest request,
         CancellationToken cancellationToken = default);
@@ -49,6 +51,7 @@ public interface IShiprocketService
         CancellationToken cancellationToken = default);
 
     Task CancelOrdersAsync(
+        Guid? userId,
         string token,
         CancelOrderRequest request,
         CancellationToken cancellationToken = default);

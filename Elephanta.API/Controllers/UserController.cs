@@ -67,10 +67,13 @@ public class UserController : ControllerBase
         if (user == null) return NotFound(new ApiResponse(false, "User not found"));
 
         // apply updates
-        if (req.FirstName != null) user.FirstName = req.FirstName;
-        if (req.MiddleName != null) user.MiddleName = req.MiddleName;
-        if (req.LastName != null) user.LastName = req.LastName;
-        if (req.PhoneNumber != null) user.PhoneNumber = req.PhoneNumber;
+        if (req.FirstName != null) user.FirstName = req.FirstName?.Trim();
+        if (req.MiddleName != null) user.MiddleName = req.MiddleName?.Trim();
+        if (req.LastName != null) user.LastName = req.LastName?.Trim();
+        if (req.PhoneNumber != null) 
+        {
+            user.PhoneNumber = StringHelper.GetDigitsOnly(req.PhoneNumber); 
+        }
         if (req.Gender != null) user.Gender = req.Gender;
         if (req.DateOfBirth.HasValue) user.DateOfBirth = req.DateOfBirth.Value;
 

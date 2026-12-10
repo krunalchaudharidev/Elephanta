@@ -45,4 +45,11 @@ public class PaymentRepository : IPaymentRepository
     {
         return _db.Payments.FirstOrDefaultAsync(payment => payment.OrderId == orderId);
     }
+
+    public Task<Payment?> GetByProviderOrderIdAsync(string providerOrderId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerOrderId);
+
+        return _db.Payments.FirstOrDefaultAsync(payment => payment.ProviderOrderId == providerOrderId);
+    }
 }

@@ -3,9 +3,11 @@ using Elephanta.Application.Common;
 using Elephanta.Application.Features.Cart.DTOs;
 using Elephanta.Application.Features.Cart.Interfaces;
 using Elephanta.Application.Features.Catalog.Interfaces;
+using Elephanta.Application.Features.Orders.Interfaces;
 using Elephanta.Application.Features.Offers.Interfaces;
 using Elephanta.Domain.Entities;
 using Microsoft.AspNetCore.Mvc;
+using System.Globalization;
 using CartEntity = Elephanta.Domain.Entities.Cart;
 
 namespace Elephanta.API.Controllers;
@@ -18,12 +20,21 @@ public class CartController : ControllerBase
     private readonly ICartService _cartService;
     private readonly IProductService _productService;
     private readonly IOfferService _offerService;
+    private readonly IOrderService _orderService;
+    private readonly IConfiguration _configuration;
 
-    public CartController(ICartService cartService, IProductService productService, IOfferService offerService)
+    public CartController(
+        ICartService cartService,
+        IProductService productService,
+        IOfferService offerService,
+        IOrderService orderService,
+        IConfiguration configuration)
     {
         _cartService = cartService;
         _productService = productService;
         _offerService = offerService;
+        _orderService = orderService;
+        _configuration = configuration;
     }
 
     [HttpGet]
@@ -128,6 +139,13 @@ public class CartController : ControllerBase
         if (item == null) return NotFound(new ApiResponse(false, "Cart item not found"));
 
         await _cartService.DeleteItemAsync(id, cart.Id);
+        var remainingItems = await _cartService.GetItemsAsync(cart.Id);
+        if (remainingItems.Count == 0)
+        {
+            await _cartService.DeleteCartAsync(cart.Id);
+            return Ok(new ApiResponse(true, "Cart item and empty cart deleted successfully", id));
+        }
+
         return Ok(new ApiResponse(true, "Cart item deleted successfully", id));
     }
 
@@ -166,7 +184,13 @@ public class CartController : ControllerBase
     }
 
     [HttpGet("summary")]
-    public async Task<IActionResult> GetSummary([FromQuery] string? sessionId)
+    public async Task<IActionResult> GetSummary(
+        [FromQuery] string? sessionId,
+        [FromQuery] string? postalCode,
+        [FromQuery] string? paymentMethod,
+        [FromQuery] string? guestEmail,
+        [FromQuery] string? guestPhoneNumber,
+        CancellationToken cancellationToken)
     {
         if (!TryGetCartOwner(sessionId, out var userId, out var resolvedSessionId))
             return BadRequest(new ApiResponse(false, "SessionId is required for guest carts"));
@@ -174,6 +198,15 @@ public class CartController : ControllerBase
         var cart = await _cartService.GetOrCreateCartAsync(userId, resolvedSessionId);
         var items = await _cartService.GetItemsAsync(cart.Id);
         var subtotal = items.Sum(item => (item.Product?.Price ?? item.UnitPrice) * item.Quantity);
+        paymentMethod = string.IsNullOrWhiteSpace(paymentMethod) ? "Prepaid" : paymentMethod.Trim();
+        if (!string.IsNullOrWhiteSpace(guestEmail))
+        {
+            guestEmail = guestEmail.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(guestPhoneNumber))
+        {
+            guestPhoneNumber = StringHelper.GetDigitsOnly(guestPhoneNumber);
+        }
 
         bool? couponValid = null;
         string? couponError = null;
@@ -182,10 +215,40 @@ public class CartController : ControllerBase
         if (!string.IsNullOrWhiteSpace(cart.CouponCode))
         {
             var offer = await _offerService.GetOfferByCodeAsync(cart.CouponCode);
-            couponValid = _cartService.TryCalculateCouponDiscount(offer, subtotal, DateTime.UtcNow, out couponDiscount, out couponError);
+            var validation = await _offerService.TryCalculateCouponDiscountAsync(
+                offer,
+                subtotal,
+                DateTime.UtcNow,
+                userId,
+                userId.HasValue ? null : guestEmail,
+                userId.HasValue ? null : guestPhoneNumber);
+            couponValid = validation.IsValid;
+            couponDiscount = validation.Discount;
+            couponError = validation.Error;
         }
 
-        const decimal shippingCharges = 0m;
+        decimal shippingCharges;
+        if (string.IsNullOrWhiteSpace(postalCode))
+        {
+            if (!decimal.TryParse(
+                    _configuration["Shiprocket:ApproxShipCharge"],
+                    NumberStyles.Number,
+                    CultureInfo.InvariantCulture,
+                    out shippingCharges) || shippingCharges < 0m)
+            {
+                throw new InvalidOperationException("A valid Shiprocket approximate shipping charge is not configured.");
+            }
+        }
+        else
+        {
+            shippingCharges = await _orderService.GetShippingChargesAsync(
+                items,
+                subtotal,
+                couponDiscount,
+                postalCode,
+                paymentMethod,
+                cancellationToken);
+        }
         var finalPayableAmount = Math.Max(0m, subtotal - couponDiscount) + shippingCharges;
 
         return Ok(new CartSummaryResponse
@@ -202,7 +265,14 @@ public class CartController : ControllerBase
     }
 
     [HttpPost("apply-coupon")]
-    public async Task<IActionResult> ApplyCoupon([FromBody] ApplyCouponRequest request, [FromQuery] string? sessionId)
+    public async Task<IActionResult> ApplyCoupon(
+        [FromBody] ApplyCouponRequest request,
+        [FromQuery] string? sessionId,
+        [FromQuery] string? postalCode,
+        [FromQuery] string? paymentMethod,
+        [FromQuery] string? guestEmail,
+        [FromQuery] string? guestPhoneNumber,
+        CancellationToken cancellationToken)
     {
         if (!TryGetCartOwner(sessionId, out var userId, out var resolvedSessionId))
             return BadRequest(new ApiResponse(false, "SessionId is required for guest carts"));
@@ -215,19 +285,41 @@ public class CartController : ControllerBase
         var offer = await _offerService.GetOfferByCodeAsync(request.CouponCode.Trim());
         var items = await _cartService.GetItemsAsync(cart.Id);
         var subtotal = items.Sum(item => (item.Product?.Price ?? item.UnitPrice) * item.Quantity);
-        if (!_cartService.TryCalculateCouponDiscount(offer, subtotal, DateTime.UtcNow, out _, out var couponError))
-            return BadRequest(new ApiResponse(false, couponError));
+        if (!string.IsNullOrWhiteSpace(guestEmail))
+        {
+            guestEmail = guestEmail.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(guestPhoneNumber))
+        {
+            guestPhoneNumber = StringHelper.GetDigitsOnly(guestPhoneNumber);
+        }
+
+        var validation = await _offerService.TryCalculateCouponDiscountAsync(
+            offer,
+            subtotal,
+            DateTime.UtcNow,
+            userId,
+            userId.HasValue ? null : guestEmail,
+            userId.HasValue ? null : guestPhoneNumber);
+        if (!validation.IsValid)
+            return BadRequest(new ApiResponse(false, validation.Error));
 
         cart.OfferId = offer!.Id;
         cart.CouponCode = offer.Code;
         cart.UpdatedAt = DateTime.UtcNow;
         await _cartService.UpdateCartAsync(cart);
 
-        return await GetSummary(sessionId);
+        return await GetSummary(sessionId, postalCode, paymentMethod, guestEmail, guestPhoneNumber, cancellationToken);
     }
 
     [HttpDelete("remove-coupon")]
-    public async Task<IActionResult> RemoveCoupon([FromQuery] string? sessionId)
+    public async Task<IActionResult> RemoveCoupon(
+        [FromQuery] string? sessionId,
+        [FromQuery] string? postalCode,
+        [FromQuery] string? paymentMethod,
+        [FromQuery] string? guestEmail,
+        [FromQuery] string? guestPhoneNumber,
+        CancellationToken cancellationToken)
     {
         if (!TryGetCartOwner(sessionId, out var userId, out var resolvedSessionId))
             return BadRequest(new ApiResponse(false, "SessionId is required for guest carts"));
@@ -243,7 +335,7 @@ public class CartController : ControllerBase
             await _cartService.UpdateCartAsync(cart);
         }
 
-        return await GetSummary(sessionId);
+        return await GetSummary(sessionId, postalCode, paymentMethod, guestEmail, guestPhoneNumber, cancellationToken);
     }
 
     private bool TryGetCartOwner(string? requestedSessionId, out Guid? userId, out string? sessionId)

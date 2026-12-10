@@ -13,4 +13,8 @@ public interface IOrderShipmentRepository
     Task<OrderShipment?> GetByOrderNumberAsync(string orderNumber);
 
     Task<OrderShipment?> GetByOrderIdAsync(Guid orderId);
+
+    Task<OrderShipment?> GetByShipmentIdAsync(long shipmentId);
+
+    Task<OrderShipment?> GetByShiprocketOrderIdAsync(long shiprocketOrderId);
 }

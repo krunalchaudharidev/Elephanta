@@ -1,7 +1,8 @@
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Authorization;
+using Elephanta.Application.Common;
 using Elephanta.Application.Features.Authentication.DTOs;
 using Elephanta.Application.Features.Authentication.Interfaces;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Elephanta.API.Controllers;
 
@@ -26,6 +27,15 @@ public class AuthController : ControllerBase
         {
             // Set the role to "User" for all new registrations
             req.Role = "User";
+
+            req.Email = req.Email?.Trim();
+            req.FirstName = req.FirstName?.Trim();
+            req.MiddleName = req.MiddleName?.Trim();
+            req.LastName = req.LastName?.Trim();
+            if (!string.IsNullOrWhiteSpace(req.PhoneNumber))
+            {
+                req.PhoneNumber = StringHelper.GetDigitsOnly(req.PhoneNumber);
+            }
 
             var resp = await _authService.RegisterAsync(req);
             return Ok(resp);

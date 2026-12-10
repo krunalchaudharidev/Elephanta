@@ -8,6 +8,7 @@ using Elephanta.API.Helpers;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
 using Elephanta.Domain.Constants;
+using Elephanta.Domain.Enums;
 using System.Globalization;
 
 namespace Elephanta.API.Controllers;
@@ -42,6 +43,24 @@ public class OrderController : ControllerBase
         [FromQuery] string? sessionId,
         CancellationToken cancellationToken)
     {
+        request.GuestEmail = request.GuestEmail?.Trim();
+        if (!string.IsNullOrWhiteSpace(request.GuestPhone))
+        {
+            request.GuestPhone = StringHelper.GetDigitsOnly(request.GuestPhone);
+        }
+
+        if (request.ShippingAddress is not null)
+        {
+            request.ShippingAddress.PhoneNumber = StringHelper.GetDigitsOnly(request.ShippingAddress.PhoneNumber);
+            request.ShippingAddress.RecipientName = request.ShippingAddress.RecipientName?.Trim();
+        }
+
+        if (request.BillingAddress is not null)
+        {
+            request.BillingAddress.PhoneNumber = StringHelper.GetDigitsOnly(request.BillingAddress.PhoneNumber);
+            request.BillingAddress.RecipientName = request.BillingAddress.RecipientName?.Trim();
+        }
+
         var userId = ClaimsHelper.GetUserIdFromClaims(User);
         var response = await _orderService.PlaceOrderAsync(userId, sessionId, request, cancellationToken);
 
@@ -73,13 +92,13 @@ public class OrderController : ControllerBase
             request,
             cancellationToken);
 
-        return courierCompany is null ? NotFound(new ApiResponse(false, "Courier company not found")) : Ok(courierCompany);
+        return courierCompany is null ? NotFound(new ApiResponse(false, "Delivery not available for this pincode.")) : Ok(courierCompany);
     }
 
-    [HttpPost("create-shiprocket-order")]
+    [HttpPost("create-shiprocket-order/{orderId:guid}")]
     [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     public async Task<IActionResult> CreateShiprocketOrderAsync(
-        [FromQuery] Guid orderId,
+        Guid orderId,
         CancellationToken cancellationToken)
     {
         var order = await _orderRepository.GetByIdWithDetailsAsync(orderId);
@@ -135,7 +154,7 @@ public class OrderController : ControllerBase
                 SellingPrice = (int)Math.Round(item.UnitPrice, MidpointRounding.AwayFromZero),
                 Discount = (int)Math.Round(item.DiscountAmount, MidpointRounding.AwayFromZero)
             }).ToList(),
-            PaymentMethod = payment.PaymentMethod,
+            PaymentMethod = payment.PaymentMethod.ToString(),
             ShippingCharges = (int)Math.Round(order.ShippingAmount, MidpointRounding.AwayFromZero),
             TotalDiscount = (int)Math.Round(order.DiscountAmount, MidpointRounding.AwayFromZero),
             SubTotal = (int)Math.Round(order.Subtotal, MidpointRounding.AwayFromZero),
@@ -145,135 +164,353 @@ public class OrderController : ControllerBase
             Weight = orderShipment.WeightKg
         };
 
+        var userId = ClaimsHelper.GetUserIdFromClaims(User);
         var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
         var response = await _shiprocketService.CreateCustomOrderAsync(
+            userId,
             token,
             request,
             cancellationToken);
 
-        return Ok(response);
+        return Ok(new ApiResponse<object>(
+            true,
+            "Shiprocket order created successfully.",
+            new
+            {
+                OrderId = order.Id,
+                OrderNumber = order.OrderNumber,
+                ShipmentId = response.ShipmentId
+            }));
     }
 
-    [HttpPost("generate-awb")]
-    public async Task<IActionResult> GenerateAwbAsync(
-        [FromBody] GenerateAwbRequest request,
+    [HttpPost("ready-to-ship/{orderId:guid}")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> ReadyToShipAsync(
+        Guid orderId,
         CancellationToken cancellationToken)
     {
+        var orderShipment = await _orderShipmentRepository.GetByOrderIdAsync(orderId);
+        if (orderShipment is null)
+        {
+            return NotFound(new ApiResponse(false, "Order shipment not found"));
+        }
+
+        if (orderShipment.ShipmentId is null)
+        {
+            return Conflict(new ApiResponse(false, "Shiprocket shipment has not been created for this order"));
+        }
+
         var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
-        var response = await _shiprocketService.GenerateAwbForShipmentAsync(
+        if (string.IsNullOrWhiteSpace(orderShipment.AwbCode))
+        {
+            var awbRequest = new GenerateAwbRequest
+            {
+                ShipmentId = orderShipment.ShipmentId,
+                CourierId = orderShipment.CourierCompanyId
+            };
+
+            await _shiprocketService.GenerateAwbForShipmentAsync(
+                token,
+                awbRequest,
+                cancellationToken);
+
+            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+        }
+
+        var userId = ClaimsHelper.GetUserIdFromClaims(User);
+        var pickupRequest = new RequestShipmentPickupRequest
+        {
+            ShipmentIds = [orderShipment.ShipmentId.Value]
+        };
+        await _shiprocketService.RequestShipmentPickupAsync(
+            userId,
             token,
-            request,
+            pickupRequest,
             cancellationToken);
 
-        return Ok(response);
+        return Ok(new ApiResponse<object>(
+            true,
+            "Shipment is ready for pickup.",
+            new { ShipmentId = orderShipment.ShipmentId.Value }));
     }
 
-    [HttpPost("request-shipment")]
-    public async Task<IActionResult> RequestShipmentAsync(
-        [FromBody] RequestShipmentPickupRequest request,
+    [HttpPost("download-label/{orderId:guid}")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> DownloadLabelAsync(
+        Guid orderId,
         CancellationToken cancellationToken)
     {
-        var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
-        var response = await _shiprocketService.RequestShipmentPickupAsync(
-            token,
-            request,
-            cancellationToken);
+        var orderShipment = await _orderShipmentRepository.GetByOrderIdAsync(orderId);
+        if (orderShipment is null)
+        {
+            return NotFound(new ApiResponse(false, "Order shipment not found"));
+        }
 
-        return Ok(response);
-    }
+        if (orderShipment.ShipmentId is null)
+        {
+            return Conflict(new ApiResponse(false, "Shiprocket shipment has not been created for this order"));
+        }
 
-    [HttpPost("generate-label")]
-    public async Task<IActionResult> GenerateLabelAsync(
-        [FromBody] GenerateLabelRequest request,
-        CancellationToken cancellationToken)
-    {
+        if (!string.IsNullOrWhiteSpace(orderShipment.LabelUrl))
+        {
+            return GetShiprocketPdfFile(orderShipment.LabelUrl, "labels");
+        }
+
+        var request = new GenerateLabelRequest { ShipmentIds = [orderShipment.ShipmentId.Value] };
         var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
         var response = await _shiprocketService.GenerateLabelAsync(
             token,
             request,
             cancellationToken);
 
-        return Ok(response);
+        return GetShiprocketPdfFile(response.LabelUrl, "labels");
     }
 
-    [HttpPost("generate-manifest")]
-    public async Task<IActionResult> GenerateManifestAsync(
-        [FromBody] GenerateLabelRequest request,
+    [HttpPost("download-manifest/{orderId:guid}")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> DownloadManifestAsync(
+        Guid orderId,
         CancellationToken cancellationToken)
     {
+        var orderShipment = await _orderShipmentRepository.GetByOrderIdAsync(orderId);
+        if (orderShipment is null)
+        {
+            return NotFound(new ApiResponse(false, "Order shipment not found"));
+        }
+
+        if (orderShipment.ShipmentId is null)
+        {
+            return Conflict(new ApiResponse(false, "Shiprocket shipment has not been created for this order"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(orderShipment.ManifestUrl))
+        {
+            return GetShiprocketPdfFile(orderShipment.ManifestUrl, "manifests");
+        }
+
+        var request = new GenerateLabelRequest { ShipmentIds = [orderShipment.ShipmentId.Value] };
         var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
         var response = await _shiprocketService.GenerateManifestAsync(
             token,
             request,
             cancellationToken);
 
-        return Ok(response);
+        return GetShiprocketPdfFile(response.ManifestUrl, "manifests");
     }
 
-    [HttpPost("generate-invoice")]
-    public async Task<IActionResult> GenerateInvoiceAsync(
-        [FromBody] GenerateInvoiceRequest request,
+    [HttpPost("download-invoice/{orderId:guid}")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> DownloadInvoiceAsync(
+        Guid orderId,
         CancellationToken cancellationToken)
     {
+        var orderShipment = await _orderShipmentRepository.GetByOrderIdAsync(orderId);
+        if (orderShipment is null)
+        {
+            return NotFound(new ApiResponse(false, "Order shipment not found"));
+        }
+
+        if (orderShipment.ShiprocketOrderId is null)
+        {
+            return Conflict(new ApiResponse(false, "Shiprocket order has not been created for this order"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(orderShipment.InvoiceUrl))
+        {
+            return GetShiprocketPdfFile(orderShipment.InvoiceUrl, "invoices");
+        }
+
+        var request = new GenerateInvoiceRequest { Ids = [orderShipment.ShiprocketOrderId.Value] };
         var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
         var response = await _shiprocketService.GenerateInvoiceAsync(
             token,
             request,
             cancellationToken);
 
-        return Ok(response);
+        return GetShiprocketPdfFile(response.InvoiceUrl, "invoices");
     }
 
-    [HttpPost("cancel-order")]
+    private IActionResult GetShiprocketPdfFile(string? relativePath, string documentType)
+    {
+        var expectedPrefix = $"/uploads/shiprocket/{documentType}/";
+        if (string.IsNullOrWhiteSpace(relativePath) ||
+            !relativePath.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return NotFound(new ApiResponse(false, $"The {documentType} PDF is not available."));
+        }
+
+        var fileName = Path.GetFileName(relativePath);
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return NotFound(new ApiResponse(false, $"The {documentType} PDF is not available."));
+        }
+
+        var filePath = Path.Combine(
+            AppContext.BaseDirectory,
+            "uploads",
+            "shiprocket",
+            documentType,
+            fileName);
+        if (!System.IO.File.Exists(filePath))
+        {
+            return NotFound(new ApiResponse(false, $"The {documentType} PDF is not available."));
+        }
+
+        var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return File(stream, "application/pdf", fileName);
+    }
+
+    [HttpPost("cancel-order/{orderId:guid}")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     public async Task<IActionResult> CancelOrderAsync(
-        [FromBody] CancelOrderRequest request,
+        Guid orderId,
         CancellationToken cancellationToken)
     {
-        var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
-        await _shiprocketService.CancelOrdersAsync(token, request, cancellationToken);
+        var orderShipment = await _orderShipmentRepository.GetByOrderIdAsync(orderId);
+        if (orderShipment is null)
+        {
+            return NotFound(new ApiResponse(false, "Order shipment not found"));
+        }
 
-        return NoContent();
+        var userId = ClaimsHelper.GetUserIdFromClaims(User);
+        if (orderShipment.ShiprocketOrderId is null)
+        {
+            var wasCancelled = await _orderService.CancelOrderLocallyAsync(
+                orderId,
+                userId);
+            if (!wasCancelled)
+            {
+                return NotFound(new ApiResponse(false, "Order not found"));
+            }
+
+            return Ok(new ApiResponse(true, "Order cancelled successfully."));
+        }
+
+        var request = new CancelOrderRequest { Ids = [orderShipment.ShiprocketOrderId.Value] };
+        var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
+        await _shiprocketService.CancelOrdersAsync(userId, token, request, cancellationToken);
+
+        return Ok(new ApiResponse(true, "Order cancelled successfully."));
     }
 
-    [HttpPost("cancel-shipment")]
-    public async Task<IActionResult> CancelShipmentAsync(
-        [FromBody] CancelShipmentRequest request,
+    [HttpGet("tracking/shipment/{orderNumber}")]
+    public async Task<IActionResult> GetByOrderNumberAsync(
+        string orderNumber,
+        [FromQuery] string? phoneNumber,
+        [FromQuery] string? email,
         CancellationToken cancellationToken)
     {
-        var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
-        var response = await _shiprocketService.CancelShipmentAsync(
-            token,
-            request,
-            cancellationToken);
+        var hasPhoneNumber = !string.IsNullOrWhiteSpace(phoneNumber);
+        var hasEmail = !string.IsNullOrWhiteSpace(email);
+        if (hasPhoneNumber == hasEmail)
+        {
+            return BadRequest(new ApiResponse(false, "Provide either a phone number or email address, but not both."));
+        }
 
-        return Ok(response);
+        var normalizedPhoneNumber = hasPhoneNumber ? StringHelper.GetDigitsOnly(phoneNumber) : null;
+        if (hasPhoneNumber && string.IsNullOrEmpty(normalizedPhoneNumber))
+        {
+            return BadRequest(new ApiResponse(false, "Phone number must contain digits."));
+        }
+
+        var orderShipment = await _orderShipmentRepository.GetByOrderNumberAsync(orderNumber);
+        if (orderShipment is null)
+        {
+            return NotFound(new ApiResponse(false, "Order shipment not found"));
+        }
+
+        var order = orderShipment.Order;
+        var customerMatches = hasEmail
+            ? new[] { order.GuestEmail, order.User?.Email }.Any(orderEmail =>
+                string.Equals(orderEmail?.Trim(), email!.Trim(), StringComparison.OrdinalIgnoreCase))
+            : new[] { order.GuestPhoneNumber, order.User?.PhoneNumber }
+                .Concat(order.Addresses.Select(address => address.PhoneNumber))
+                .Any(orderPhoneNumber =>
+                    StringHelper.GetDigitsOnly(orderPhoneNumber) == normalizedPhoneNumber);
+
+        if (!customerMatches)
+        {
+            return NotFound(new ApiResponse(false, "Order shipment not found"));
+        }
+
+        var statusHistory = order.StatusHistory.OrderBy(history => history.CreatedAt).ToList();
+        var cancellation = statusHistory.LastOrDefault(history =>
+            string.Equals(history.NewStatus, OrderStatus.Cancelled.ToString(), StringComparison.OrdinalIgnoreCase));
+
+        if (order.Status == OrderStatus.Cancelled || cancellation is not null)
+        {
+            return Ok(new OrderTrackingResponse
+            {
+                OrderNumber = order.OrderNumber,
+                Status = OrderStatus.Cancelled.ToString(),
+                TrackingHistory =
+                [
+                    new OrderTrackingHistoryItem
+                    {
+                        Title = "Order cancelled",
+                        Description = "Your order has been cancelled.",
+                        Timestamp = cancellation is null ? "Upcoming" : DateTimeConverter.FormatTimestampInIst(cancellation.CreatedAt),
+                        Completed = true
+                    }
+                ]
+            });
+        }
+
+        var trackingData = orderShipment.ShipmentId is null
+            ? null
+            : (await _shiprocketService.GetTrackingThroughShipmentIdAsync(
+                await _shiprocketService.GenerateTokenAsync(cancellationToken),
+                orderShipment.ShipmentId.Value,
+                cancellationToken)).TrackingData;
+
+        var shipmentTrack = trackingData?.ShipmentTrack?.FirstOrDefault();
+        var activities = trackingData?.ShipmentTrackActivities ?? [];
+        var milestones = new[]
+        {
+            (Status: OrderStatus.Confirmed, Title: "Order confirmed", Description: "We received your order and started preparing it."),
+            (Status: OrderStatus.ReadyToShip, Title: "Packed with care", Description: "Your jewellery is packed and ready to ship."),
+            (Status: OrderStatus.Shipped, Title: "In transit", Description: "Your parcel has left the dispatch centre."),
+            (Status: OrderStatus.OutForDelivery, Title: "Out for delivery", Description: "The courier will bring your order to you."),
+            (Status: OrderStatus.Delivered, Title: "Delivered", Description: "Your order has arrived safely.")
+        };
+        var completedThroughIndex = Array.FindIndex(milestones, milestone => milestone.Status == order.Status);
+        for (var index = 0; index < milestones.Length; index++)
+        {
+            if (statusHistory.Any(history =>
+                    string.Equals(history.NewStatus, milestones[index].Status.ToString(), StringComparison.OrdinalIgnoreCase)))
+            {
+                completedThroughIndex = Math.Max(completedThroughIndex, index);
+            }
+        }
+
+        return Ok(new OrderTrackingResponse
+        {
+            OrderNumber = order.OrderNumber,
+            Status = shipmentTrack?.CurrentStatus ?? orderShipment.ShipmentStatus.ToString(),
+            EstimatedDelivery = trackingData?.Etd
+                ?? shipmentTrack?.EstimatedDeliveryDate
+                ?? orderShipment.EstimatedDeliveryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            Carrier = shipmentTrack?.CourierName ?? orderShipment.CourierName,
+            LastUpdateLocation = activities.FirstOrDefault()?.Location,
+            TrackingHistory = milestones
+                .Select((milestone, index) =>
+                {
+                    var statusEntry = statusHistory.LastOrDefault(history =>
+                        string.Equals(history.NewStatus, milestone.Status.ToString(), StringComparison.OrdinalIgnoreCase));
+                    var completed = index <= completedThroughIndex;
+
+                    return new OrderTrackingHistoryItem
+                    {
+                        Title = milestone.Title,
+                        Description = milestone.Description,
+                        Timestamp = statusEntry is not null
+                            ? DateTimeConverter.FormatTimestampInIst(statusEntry.CreatedAt)
+                            : completed ? "--" : "Upcoming",
+                        Completed = completed
+                    };
+                })
+                .ToList()
+        });
     }
 
-    [HttpGet("tracking/awb/{awbCode}")]
-    public async Task<IActionResult> GetTrackingThroughAwbAsync(
-        string awbCode,
-        CancellationToken cancellationToken)
-    {
-        var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
-        var response = await _shiprocketService.GetTrackingThroughAwbAsync(
-            token,
-            awbCode,
-            cancellationToken);
-
-        return Ok(response);
-    }
-
-    [HttpGet("tracking/shipment/{shipmentId:long}")]
-    public async Task<IActionResult> GetTrackingThroughShipmentIdAsync(
-        long shipmentId,
-        CancellationToken cancellationToken)
-    {
-        var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
-        var response = await _shiprocketService.GetTrackingThroughShipmentIdAsync(
-            token,
-            shipmentId,
-            cancellationToken);
-
-        return Ok(response);
-    }
 }

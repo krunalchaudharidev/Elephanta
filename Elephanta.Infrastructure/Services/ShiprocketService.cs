@@ -3,7 +3,9 @@ using Elephanta.Application.Features.Shipments.Interfaces;
 using Elephanta.Application.Features.Shiprocket.DTOs;
 using Elephanta.Application.Features.Shiprocket.Interfaces;
 using Elephanta.Domain.Entities;
+using Elephanta.Domain.Enums;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Net.Http.Headers;
@@ -25,17 +27,20 @@ public class ShiprocketService : IShiprocketService
     private readonly IShiprocketAuthService _authService;
     private readonly IOrderShipmentRepository _orderShipmentRepository;
     private readonly IOrderRepository _orderRepository;
+    private readonly IServiceScopeFactory _serviceScopeFactory;
 
     public ShiprocketService(
         IConfiguration configuration,
         IShiprocketAuthService authService,
         IOrderShipmentRepository orderShipmentRepository,
-        IOrderRepository orderRepository)
+        IOrderRepository orderRepository,
+        IServiceScopeFactory serviceScopeFactory)
     {
         _configuration = configuration;
         _authService = authService;
         _orderShipmentRepository = orderShipmentRepository;
         _orderRepository = orderRepository;
+        _serviceScopeFactory = serviceScopeFactory;
     }
 
     public Task<string> GenerateTokenAsync(CancellationToken cancellationToken = default) =>
@@ -226,6 +231,7 @@ public class ShiprocketService : IShiprocketService
     }
 
     public async Task<CreateCustomOrderResponse> CreateCustomOrderAsync(
+        Guid? userId,
         string token,
         CreateCustomOrderRequest request,
         CancellationToken cancellationToken = default)
@@ -264,7 +270,7 @@ public class ShiprocketService : IShiprocketService
 
         orderShipment.ShiprocketOrderId = createOrderResponse.OrderId;
         orderShipment.ShipmentId = createOrderResponse.ShipmentId;
-        orderShipment.ShipmentStatus = "Created";
+        orderShipment.ShipmentStatus = ShiprocketShipmentStatus.PickupQueued;
         orderShipment.Note = "Shipment has been created successfully in Shiprocket.";
         orderShipment.UpdatedAt = DateTime.UtcNow;
         await _orderShipmentRepository.UpdateAsync(orderShipment);
@@ -273,14 +279,15 @@ public class ShiprocketService : IShiprocketService
         if (order is not null)
         {
             var previousStatus = order.Status;
-            order.Status = "Confirmed";
+            order.Status = OrderStatus.Processing;
             order.StatusHistory.Add(new OrderStatusHistory
             {
                 Id = Guid.NewGuid(),
                 OrderId = order.Id,
-                PreviousStatus = previousStatus,
-                NewStatus = order.Status,
-                Note = "Order has been confirmed by the admin.",
+                PreviousStatus = previousStatus.ToString(),
+                NewStatus = order.Status.ToString(),
+                Note = "Order is being prepared for shipment.",
+                ChangedByUserId = userId,
                 CreatedAt = DateTime.UtcNow
             });
 
@@ -358,10 +365,32 @@ public class ShiprocketService : IShiprocketService
         var result = await response.Content.ReadFromJsonAsync<GenerateAwbResponse>(
             cancellationToken: cancellationToken);
 
-        return result ?? throw new InvalidOperationException("Shiprocket returned an empty AWB assignment response.");
+        var generateAwbResponse = result ?? throw new InvalidOperationException("Shiprocket returned an empty AWB assignment response.");
+        var awbData = generateAwbResponse.Response?.Data;
+        if (awbData is null)
+        {
+            throw new InvalidOperationException("Shiprocket returned an AWB response without shipment data.");
+        }
+
+        var orderShipment = await _orderShipmentRepository.GetByShipmentIdAsync(request.ShipmentId!.Value);
+        if (orderShipment is null)
+        {
+            throw new InvalidOperationException($"No OrderShipment was found for shipment '{request.ShipmentId}'.");
+        }
+
+        orderShipment.AwbCode = awbData.AwbCode;
+        orderShipment.CourierCompanyId = awbData.CourierCompanyId;
+        orderShipment.CourierName = awbData.CourierName;
+        orderShipment.ShipmentStatus = ShiprocketShipmentStatus.AwbAssigned;
+        orderShipment.UpdatedAt = DateTime.UtcNow;
+        orderShipment.Note = "Airway Bill number has been generated successfully.";
+        await _orderShipmentRepository.UpdateAsync(orderShipment);
+
+        return generateAwbResponse;
     }
 
     public async Task<RequestShipmentPickupResponse> RequestShipmentPickupAsync(
+        Guid? userId,
         string token,
         RequestShipmentPickupRequest request,
         CancellationToken cancellationToken = default)
@@ -396,7 +425,48 @@ public class ShiprocketService : IShiprocketService
         var result = await response.Content.ReadFromJsonAsync<RequestShipmentPickupResponse>(
             cancellationToken: cancellationToken);
 
-        return result ?? throw new InvalidOperationException("Shiprocket returned an empty pickup response.");
+        var pickupResponse = result ?? throw new InvalidOperationException("Shiprocket returned an empty pickup response.");
+        foreach (var shipmentId in request.ShipmentIds.Distinct())
+        {
+            var orderShipment = await _orderShipmentRepository.GetByShipmentIdAsync(shipmentId);
+            if (orderShipment is null)
+            {
+                continue;
+            }
+
+            orderShipment.ShipmentStatus = ShiprocketShipmentStatus.PickupScheduled;
+            orderShipment.Note = "Courier pickup request has been submitted.";
+            orderShipment.IsPickupScheduled = true;
+            orderShipment.PickupScheduledDate = DateTimeOffset.TryParse(
+                pickupResponse.Response?.PickupScheduledDate,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal,
+                out var pickupScheduledDate)
+                ? pickupScheduledDate.ToUniversalTime()
+                : null;
+            orderShipment.UpdatedAt = DateTime.UtcNow;
+            await _orderShipmentRepository.UpdateAsync(orderShipment);
+
+            var order = await _orderRepository.GetByIdWithDetailsAsync(orderShipment.OrderId);
+            if (order is not null && order.Status != OrderStatus.ReadyToShip)
+            {
+                var previousStatus = order.Status;
+                order.Status = OrderStatus.ReadyToShip;
+                order.StatusHistory.Add(new OrderStatusHistory
+                {
+                    Id = Guid.NewGuid(),
+                    OrderId = order.Id,
+                    PreviousStatus = previousStatus.ToString(),
+                    NewStatus = order.Status.ToString(),
+                    Note = "Order has been packed and is ready for courier pickup.",
+                    ChangedByUserId = userId,
+                    CreatedAt = DateTime.UtcNow
+                });
+                await _orderRepository.UpdateAsync(order);
+            }
+        }
+
+        return pickupResponse;
     }
 
     public async Task<GenerateLabelResponse> GenerateLabelAsync(
@@ -433,7 +503,28 @@ public class ShiprocketService : IShiprocketService
         var result = await response.Content.ReadFromJsonAsync<GenerateLabelResponse>(
             cancellationToken: cancellationToken);
 
-        return result ?? throw new InvalidOperationException("Shiprocket returned an empty label response.");
+        var labelResponse = result ?? throw new InvalidOperationException("Shiprocket returned an empty label response.");
+        if (!string.IsNullOrWhiteSpace(labelResponse.LabelUrl))
+        {
+            foreach (var shipmentId in request.ShipmentIds.Distinct())
+            {
+                var orderShipment = await _orderShipmentRepository.GetByShipmentIdAsync(shipmentId);
+                if (orderShipment is null)
+                {
+                    continue;
+                }
+
+                orderShipment.LabelUrl = await DownloadAndSaveShiprocketPdfAsync(
+                    labelResponse.LabelUrl,
+                    "labels",
+                    $"LABEL-{shipmentId}.pdf",
+                    cancellationToken);
+                orderShipment.UpdatedAt = DateTime.UtcNow;
+                await _orderShipmentRepository.UpdateAsync(orderShipment);
+            }
+        }
+
+        return labelResponse;
     }
 
     public async Task<GenerateManifestResponse> GenerateManifestAsync(
@@ -470,7 +561,28 @@ public class ShiprocketService : IShiprocketService
         var result = await response.Content.ReadFromJsonAsync<GenerateManifestResponse>(
             cancellationToken: cancellationToken);
 
-        return result ?? throw new InvalidOperationException("Shiprocket returned an empty manifest response.");
+        var manifestResponse = result ?? throw new InvalidOperationException("Shiprocket returned an empty manifest response.");
+        if (!string.IsNullOrWhiteSpace(manifestResponse.ManifestUrl))
+        {
+            foreach (var shipmentId in request.ShipmentIds.Distinct())
+            {
+                var orderShipment = await _orderShipmentRepository.GetByShipmentIdAsync(shipmentId);
+                if (orderShipment is null)
+                {
+                    continue;
+                }
+
+                orderShipment.ManifestUrl = await DownloadAndSaveShiprocketPdfAsync(
+                    manifestResponse.ManifestUrl,
+                    "manifests",
+                    $"MANIFEST-{shipmentId}.pdf",
+                    cancellationToken);
+                orderShipment.UpdatedAt = DateTime.UtcNow;
+                await _orderShipmentRepository.UpdateAsync(orderShipment);
+            }
+        }
+
+        return manifestResponse;
     }
 
     public async Task<GenerateInvoiceResponse> GenerateInvoiceAsync(
@@ -507,10 +619,54 @@ public class ShiprocketService : IShiprocketService
         var result = await response.Content.ReadFromJsonAsync<GenerateInvoiceResponse>(
             cancellationToken: cancellationToken);
 
-        return result ?? throw new InvalidOperationException("Shiprocket returned an empty invoice response.");
+        var invoiceResponse = result ?? throw new InvalidOperationException("Shiprocket returned an empty invoice response.");
+        if (!string.IsNullOrWhiteSpace(invoiceResponse.InvoiceUrl))
+        {
+            foreach (var shiprocketOrderId in request.Ids.Distinct())
+            {
+                var orderShipment = await _orderShipmentRepository.GetByShiprocketOrderIdAsync(shiprocketOrderId);
+                if (orderShipment is null)
+                {
+                    continue;
+                }
+
+                orderShipment.InvoiceUrl = await DownloadAndSaveShiprocketPdfAsync(
+                    invoiceResponse.InvoiceUrl,
+                    "invoices",
+                    $"INV-{shiprocketOrderId}.pdf",
+                    cancellationToken);
+                orderShipment.UpdatedAt = DateTime.UtcNow;
+                await _orderShipmentRepository.UpdateAsync(orderShipment);
+            }
+        }
+
+        return invoiceResponse;
+    }
+
+    private static async Task<string> DownloadAndSaveShiprocketPdfAsync(
+        string shiprocketPdfUrl,
+        string subFolder,
+        string fileName,
+        CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate(shiprocketPdfUrl, UriKind.Absolute, out var pdfUri) || pdfUri.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new InvalidOperationException("Shiprocket returned an invalid PDF URL.");
+        }
+
+        var contentRoot = AppContext.BaseDirectory;
+        var folderPath = Path.Combine(contentRoot, "uploads", "shiprocket", subFolder);
+        Directory.CreateDirectory(folderPath);
+
+        var fullFilePath = Path.Combine(folderPath, fileName);
+        var pdfBytes = await HttpClient.GetByteArrayAsync(pdfUri, cancellationToken);
+        await File.WriteAllBytesAsync(fullFilePath, pdfBytes, cancellationToken);
+
+        return $"/uploads/shiprocket/{subFolder}/{fileName}";
     }
 
     public async Task CancelOrdersAsync(
+        Guid? userId,
         string token,
         CancelOrderRequest request,
         CancellationToken cancellationToken = default)
@@ -535,6 +691,19 @@ public class ShiprocketService : IShiprocketService
 
         using var response = await HttpClient.SendAsync(httpRequest, cancellationToken);
         response.EnsureSuccessStatusCode();
+
+        using var scope = _serviceScopeFactory.CreateScope();
+        var orderService = scope.ServiceProvider.GetRequiredService<IOrderService>();
+        foreach (var shiprocketOrderId in request.Ids.Distinct())
+        {
+            var orderShipment = await _orderShipmentRepository.GetByShiprocketOrderIdAsync(shiprocketOrderId);
+            if (orderShipment is null)
+            {
+                continue;
+            }
+
+            await orderService.CancelOrderLocallyAsync(orderShipment.OrderId, userId);
+        }
     }
 
     public async Task<CancelShipmentResponse> CancelShipmentAsync(

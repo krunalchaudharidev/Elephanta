@@ -44,6 +44,36 @@ public class OfferRepository : IOfferRepository
             !o.IsDeleted && o.Code.ToLower() == normalizedCode);
     }
 
+    public Task<int> GetCustomerUsageCountAsync(
+        Guid offerId,
+        Guid? userId,
+        string? guestEmail,
+        string? guestPhoneNumber)
+    {
+        var usages = _db.OfferUsages.Where(usage => usage.OfferId == offerId);
+        if (userId.HasValue)
+        {
+            return usages.CountAsync(usage => usage.UserId == userId.Value);
+        }
+
+        var normalizedEmail = guestEmail!.Trim().ToLower();
+        var normalizedPhoneNumber = guestPhoneNumber!.Trim();
+        return usages.CountAsync(usage =>
+            usage.UserId == null &&
+            usage.GuestEmail != null && usage.GuestEmail.ToLower() == normalizedEmail &&
+            usage.GuestPhoneNumber != null && usage.GuestPhoneNumber.Trim() == normalizedPhoneNumber);
+    }
+
+    public async Task AddOfferUsageAsync(OfferUsage usage)
+    {
+        var offer = await _db.Offers.FirstOrDefaultAsync(item => item.Id == usage.OfferId)
+            ?? throw new InvalidOperationException("Offer not found.");
+
+        offer.UsageCount++;
+        _db.OfferUsages.Add(usage);
+        await _db.SaveChangesAsync();
+    }
+
     public async Task<PagedResult<Offer>> GetOffersAsync(int pageNumber, int pageSize)
     {
         // Exclude soft-deleted offers

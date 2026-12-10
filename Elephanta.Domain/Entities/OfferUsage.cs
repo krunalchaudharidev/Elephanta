@@ -10,6 +10,10 @@ public class OfferUsage : BaseEntity
     // Optional: the user who used the offer
     public Guid? UserId { get; set; }
 
+    public string? GuestEmail { get; set; }
+
+    public string? GuestPhoneNumber { get; set; }
+
     // Optional: related order id when the offer was used
     public Guid? OrderId { get; set; }
 

@@ -1,14 +1,16 @@
-using System.Globalization;
 using Elephanta.Application.Features.Cart.Interfaces;
 using Elephanta.Application.Features.Offers.Interfaces;
 using Elephanta.Application.Features.Orders.DTOs;
 using Elephanta.Application.Features.Orders.Interfaces;
 using Elephanta.Application.Features.Payments.Interfaces;
+using Elephanta.Application.Features.Shipments.Interfaces;
 using Elephanta.Application.Features.Shiprocket.DTOs;
 using Elephanta.Application.Features.Shiprocket.Interfaces;
-using Elephanta.Application.Features.Shipments.Interfaces;
+using Elephanta.Application.Features.WebsiteSettings.Interfaces;
 using Elephanta.Domain.Entities;
+using Elephanta.Domain.Enums;
 using Microsoft.Extensions.Configuration;
+using System.Globalization;
 
 namespace Elephanta.Infrastructure.Services;
 
@@ -21,6 +23,8 @@ public class OrderService : IOrderService
     private readonly IConfiguration _configuration;
     private readonly IOrderShipmentRepository _orderShipmentRepository;
     private readonly IPaymentRepository _paymentRepository;
+    private readonly IRazorPaymentService _razorPaymentService;
+    private readonly IWebsiteSettingRepository _websiteSettingRepository;
 
     public OrderService(
         ICartService cartService,
@@ -29,7 +33,9 @@ public class OrderService : IOrderService
         IShiprocketService shiprocketService,
         IConfiguration configuration,
         IOrderShipmentRepository orderShipmentRepository,
-        IPaymentRepository paymentRepository)
+        IPaymentRepository paymentRepository,
+        IRazorPaymentService razorPaymentService,
+        IWebsiteSettingRepository websiteSettingRepository)
     {
         _cartService = cartService;
         _orderRepository = orderRepository;
@@ -38,6 +44,8 @@ public class OrderService : IOrderService
         _configuration = configuration;
         _orderShipmentRepository = orderShipmentRepository;
         _paymentRepository = paymentRepository;
+        _razorPaymentService = razorPaymentService;
+        _websiteSettingRepository = websiteSettingRepository;
     }
 
     public async Task<PlaceOrderResponse> PlaceOrderAsync(
@@ -97,59 +105,135 @@ public class OrderService : IOrderService
         }).ToList();
 
         var subtotal = orderItems.Sum(item => item.LineTotal);
-        var courierDetails = await GetCourierDetailsAsync(cartItems, subtotal, request, cancellationToken);
+        var guestPhoneNumber = userId.HasValue ? null : request.GuestPhone;
+        if (!userId.HasValue && string.IsNullOrWhiteSpace(guestPhoneNumber))
+        {
+            guestPhoneNumber = request.ShippingAddress.PhoneNumber;
+        }
 
         bool? couponValid = null;
         string? couponError = null;
         var couponDiscount = 0m;
+        Offer? appliedOffer = null;
         if (!string.IsNullOrWhiteSpace(cart.CouponCode))
         {
-            var offer = await _offerService.GetOfferByCodeAsync(cart.CouponCode);
-            couponValid = _cartService.TryCalculateCouponDiscount(offer, subtotal, DateTime.UtcNow, out couponDiscount, out couponError);
+            appliedOffer = await _offerService.GetOfferByCodeAsync(cart.CouponCode);
+            var validation = await _offerService.TryCalculateCouponDiscountAsync(
+                appliedOffer,
+                subtotal,
+                DateTime.UtcNow,
+                userId,
+                userId.HasValue ? null : request.GuestEmail,
+                guestPhoneNumber);
+            couponValid = validation.IsValid;
+            couponDiscount = validation.Discount;
+            couponError = validation.Error;
         }
 
+        var courierDetails = await GetCourierDetailsAsync(
+            cartItems,
+            subtotal,
+            couponDiscount,
+            request.ShippingAddress.PostalCode,
+            request.PaymentMethod,
+            cancellationToken);
+
+        var websiteSetting = await _websiteSettingRepository.GetAsync();
+        var freeShippingThreshold = websiteSetting?.FreeShippingOnOrdersAbove ?? 0m;
+        var shippingCharge = CalculateShippingCharge(
+            subtotal,
+            courierDetails.CourierCompany.Rate,
+            freeShippingThreshold);
+        var isCod = string.Equals(request.PaymentMethod, "COD", StringComparison.OrdinalIgnoreCase);
         var order = new Order
         {
             Id = Guid.NewGuid(),
             OrderNumber = $"ORD-{Guid.NewGuid():N}"[..20].ToUpperInvariant(),
             UserId = userId,
             GuestEmail = userId.HasValue ? null : request.GuestEmail,
-            GuestPhoneNumber = userId.HasValue ? null : request.ShippingAddress.PhoneNumber,
-            Status = "Pending",
+            GuestPhoneNumber = guestPhoneNumber,
+            Status = isCod ? OrderStatus.Confirmed : OrderStatus.Pending,
             Subtotal = subtotal,
             DiscountAmount = couponDiscount,
             TaxAmount = 0m,
-            ShippingAmount = courierDetails.CourierCompany.Rate,
-            TotalAmount = Math.Max(0m, subtotal - couponDiscount) + courierDetails.CourierCompany.Rate,
+            ShippingAmount = shippingCharge,
+            ShippingCost = courierDetails.CourierCompany.Rate,
+            TotalAmount = Math.Max(0m, subtotal - couponDiscount) + shippingCharge,
             Currency = "INR",
             CreatedAt = DateTime.UtcNow,
             Items = orderItems,
             Addresses = CreateAddresses(request),
-            StatusHistory =
-            [
-                new OrderStatusHistory
-                {
-                    Id = Guid.NewGuid(),
-                    PreviousStatus = null,
-                    NewStatus = "Pending",
-                    Note = "Order placed successfully and awaiting confirmation.",
-                    ChangedByUserId = userId,
-                    CreatedAt = DateTime.UtcNow
-                }
-            ]
+            StatusHistory = isCod
+                ?
+                [
+                    new OrderStatusHistory
+                    {
+                        Id = Guid.NewGuid(),
+                        PreviousStatus = null,
+                        NewStatus = OrderStatus.Pending.ToString(),
+                        Note = "Order placed successfully and awaiting confirmation.",
+                        ChangedByUserId = userId,
+                        CreatedAt = DateTime.UtcNow
+                    },
+                    new OrderStatusHistory
+                    {
+                        Id = Guid.NewGuid(),
+                        PreviousStatus = OrderStatus.Pending.ToString(),
+                        NewStatus = OrderStatus.Confirmed.ToString(),
+                        Note = "Order has been confirmed by the admin.",
+                        ChangedByUserId = userId,
+                        CreatedAt = DateTime.UtcNow
+                    }
+                ]
+                :
+                [
+                    new OrderStatusHistory
+                    {
+                        Id = Guid.NewGuid(),
+                        PreviousStatus = null,
+                        NewStatus = OrderStatus.Pending.ToString(),
+                        Note = "Order placed successfully and awaiting confirmation.",
+                        ChangedByUserId = userId,
+                        CreatedAt = DateTime.UtcNow
+                    }
+                ]
         };
 
         var savedOrder = await _orderRepository.AddAsync(order);
-        var isCod = string.Equals(request.PaymentMethod, "COD", StringComparison.OrdinalIgnoreCase);
+        if (couponValid == true && appliedOffer is not null)
+        {
+            await _offerService.AddOfferUsageAsync(new OfferUsage
+            {
+                Id = Guid.NewGuid(),
+                OfferId = appliedOffer.Id,
+                UserId = userId,
+                GuestEmail = userId.HasValue ? null : request.GuestEmail,
+                GuestPhoneNumber = guestPhoneNumber,
+                OrderId = savedOrder.Id,
+                DiscountAmount = couponDiscount,
+                UsedAt = DateTime.UtcNow,
+                CreatedAt = DateTime.UtcNow
+            });
+        }
+
+        var razorPaymentOrder = !isCod
+            ? await _razorPaymentService.CreateOrderAsync(
+                savedOrder.TotalAmount,
+                savedOrder.Currency ?? "INR",
+                $"ELP-{savedOrder.OrderNumber}",
+                cancellationToken: cancellationToken)
+            : null;
+
         await _paymentRepository.AddAsync(new Payment
         {
             Id = Guid.NewGuid(),
             OrderId = savedOrder.Id,
-            Provider = isCod ? "Manual" : "Prepaid",
-            PaymentMethod = isCod ? "COD" : "Prepaid",
+            Provider = isCod ? "Manual" : "Razorpay",
+            PaymentMethod = isCod ? PaymentMethod.COD : PaymentMethod.Prepaid,
+            ProviderOrderId = razorPaymentOrder?.Id,
             Amount = savedOrder.TotalAmount,
             Currency = savedOrder.Currency,
-            Status = "Pending",
+            Status = PaymentStatus.Pending,
             PaidAt = null,
             CreatedAt = DateTime.UtcNow
         });
@@ -166,7 +250,7 @@ public class OrderService : IOrderService
             LengthCm = courierDetails.LengthCm,
             BreadthCm = courierDetails.BreadthCm,
             HeightCm = courierDetails.HeightCm,
-            ShipmentStatus = "Pending",
+            ShipmentStatus = ShiprocketShipmentStatus.PickupQueued,
             Note = "Shipment is awaiting creation.",
             CreatedAt = now,
             UpdatedAt = now
@@ -188,14 +272,83 @@ public class OrderService : IOrderService
         return new PlaceOrderResponse
         {
             OrderId = savedOrder.Id,
-            OrderNumber = savedOrder.OrderNumber
+            OrderNumber = savedOrder.OrderNumber,
+            RazorPaymentOrderId = razorPaymentOrder?.Id
         };
+    }
+
+    public async Task<bool> CancelOrderLocallyAsync(Guid orderId, Guid? changedByUserId)
+    {
+        var order = await _orderRepository.GetByIdWithDetailsAsync(orderId);
+        if (order is null)
+        {
+            return false;
+        }
+
+        var orderShipment = await _orderShipmentRepository.GetByOrderIdAsync(orderId);
+        if (orderShipment is null)
+        {
+            return false;
+        }
+
+        var previousStatus = order.Status;
+        order.Status = OrderStatus.Cancelled;
+        order.StatusHistory.Add(new OrderStatusHistory
+        {
+            Id = Guid.NewGuid(),
+            OrderId = order.Id,
+            PreviousStatus = previousStatus.ToString(),
+            NewStatus = order.Status.ToString(),
+            Note = "Order cancelled.",
+            ChangedByUserId = changedByUserId,
+            CreatedAt = DateTime.UtcNow
+        });
+        await _orderRepository.UpdateAsync(order);
+
+        orderShipment.ShipmentStatus = ShiprocketShipmentStatus.Cancelled;
+        orderShipment.Note = "Order cancelled.";
+        orderShipment.UpdatedAt = DateTime.UtcNow;
+        await _orderShipmentRepository.UpdateAsync(orderShipment);
+
+        return true;
+    }
+
+    public async Task<decimal> GetShippingChargesAsync(
+        IReadOnlyCollection<CartItem> cartItems,
+        decimal subtotal,
+        decimal discountAmount,
+        string deliveryPostalCode,
+        string paymentMethod,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(cartItems);
+        ArgumentException.ThrowIfNullOrWhiteSpace(deliveryPostalCode);
+        ArgumentException.ThrowIfNullOrWhiteSpace(paymentMethod);
+
+        if (cartItems.Count == 0)
+        {
+            return 0m;
+        }
+
+        var courierDetails = await GetCourierDetailsAsync(
+            cartItems,
+            subtotal,
+            discountAmount,
+            deliveryPostalCode,
+            paymentMethod,
+            cancellationToken);
+        var websiteSetting = await _websiteSettingRepository.GetAsync();
+        var freeShippingThreshold = websiteSetting?.FreeShippingOnOrdersAbove ?? 0m;
+
+        return CalculateShippingCharge(subtotal, courierDetails.CourierCompany.Rate, freeShippingThreshold);
     }
 
     private async Task<CourierDetails> GetCourierDetailsAsync(
         IReadOnlyCollection<CartItem> cartItems,
         decimal subtotal,
-        PlaceOrderRequest orderRequest,
+        decimal discountAmount,
+        string deliveryPostalCode,
+        string paymentMethod,
         CancellationToken cancellationToken)
     {
         if (!int.TryParse(
@@ -207,9 +360,9 @@ public class OrderService : IOrderService
             throw new InvalidOperationException("A valid Shiprocket pickup postcode is not configured.");
         }
 
-        if (!int.TryParse(orderRequest.ShippingAddress.PostalCode, NumberStyles.Integer, CultureInfo.InvariantCulture, out var deliveryPostcode) || deliveryPostcode <= 0)
+        if (!int.TryParse(deliveryPostalCode, NumberStyles.Integer, CultureInfo.InvariantCulture, out var deliveryPostcode) || deliveryPostcode <= 0)
         {
-            throw new ArgumentException("A valid shipping postal code is required for courier serviceability.", nameof(orderRequest));
+            throw new ArgumentException("A valid shipping postal code is required for courier serviceability.", nameof(deliveryPostalCode));
         }
 
         var totalProductWeight = cartItems.Sum(item => GetPositiveOrDefault(item.Product!.GrossWeight, 0.15m) * item.Quantity);
@@ -217,11 +370,13 @@ public class OrderService : IOrderService
         var packageBreadth = cartItems.Max(item => GetPositiveOrDefault(item.Product!.PackageBreadth, 10m));
         var packageHeight = cartItems.Sum(item => GetPositiveOrDefault(item.Product!.PackageHeight, 4m) * item.Quantity);
 
+        // Packaging allowance (cm)
         const decimal packagingAllowance = 2m;
         packageLength += packagingAllowance;
         packageBreadth += packagingAllowance;
         packageHeight += packagingAllowance;
 
+        // Packaging weight (kg)
         const decimal packagingWeight = 0.05m;
         var packageWeight = totalProductWeight + packagingWeight;
 
@@ -229,12 +384,13 @@ public class OrderService : IOrderService
         {
             PickupPostcode = pickupPostcode,
             DeliveryPostcode = deliveryPostcode,
-            Cod = string.Equals(orderRequest.PaymentMethod, "COD", StringComparison.OrdinalIgnoreCase),
+            Cod = string.Equals(paymentMethod, "COD", StringComparison.OrdinalIgnoreCase),
             Weight = packageWeight.ToString(CultureInfo.InvariantCulture),
             Length = Convert.ToInt32(Math.Ceiling(packageLength)),
             Breadth = Convert.ToInt32(Math.Ceiling(packageBreadth)),
             Height = Convert.ToInt32(Math.Ceiling(packageHeight)),
-            DeclaredValue = Convert.ToInt32(Math.Ceiling(subtotal))
+            DeclaredValue = Convert.ToInt32(Math.Ceiling(Math.Max(0m, subtotal - discountAmount))),
+            Mode = "SURFACE"
         };
 
         var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
@@ -247,18 +403,36 @@ public class OrderService : IOrderService
             throw new InvalidOperationException("No courier service is available for the shipping address.");
         }
 
-        if (orderRequest.SelectedCourierCompanyId.HasValue &&
-            orderRequest.SelectedCourierCompanyId.Value != preferredCourier.CourierCompanyId)
-        {
-            throw new InvalidOperationException("The selected courier company is not available for this shipment.");
-        }
-
         return new CourierDetails(
             preferredCourier,
             packageWeight,
             packageLength,
             packageBreadth,
             packageHeight);
+    }
+
+    private static decimal CalculateShippingCharge(decimal subtotal, decimal courierRate, decimal freeShippingThreshold)
+    {
+        // Orders meeting the configured threshold receive free shipping.
+        if (freeShippingThreshold > 0m && subtotal >= freeShippingThreshold)
+        {
+            return 0m;
+        }
+
+        // Keep courier charges of 50 or less unchanged.
+        if (courierRate <= 50m)
+        {
+            return courierRate;
+        }
+
+        // Cap courier charges above 50 and up to 100 at 50.
+        if (courierRate <= 100m)
+        {
+            return 50m;
+        }
+
+        // Reduce courier charges above 100 by half.
+        return courierRate / 2m;
     }
 
     private sealed record CourierDetails(

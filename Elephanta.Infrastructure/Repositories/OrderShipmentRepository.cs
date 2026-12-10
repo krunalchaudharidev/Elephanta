@@ -42,6 +42,11 @@ public class OrderShipmentRepository : IOrderShipmentRepository
     {
         return _db.OrderShipments
             .Include(orderShipment => orderShipment.Order)
+                .ThenInclude(order => order.StatusHistory)
+            .Include(orderShipment => orderShipment.Order)
+                .ThenInclude(order => order.User)
+            .Include(orderShipment => orderShipment.Order)
+                .ThenInclude(order => order.Addresses)
             .FirstOrDefaultAsync(orderShipment => orderShipment.Order.OrderNumber == orderNumber);
     }
 
@@ -49,5 +54,17 @@ public class OrderShipmentRepository : IOrderShipmentRepository
     {
         return _db.OrderShipments
             .FirstOrDefaultAsync(orderShipment => orderShipment.OrderId == orderId);
+    }
+
+    public Task<OrderShipment?> GetByShipmentIdAsync(long shipmentId)
+    {
+        return _db.OrderShipments
+            .FirstOrDefaultAsync(orderShipment => orderShipment.ShipmentId == shipmentId);
+    }
+
+    public Task<OrderShipment?> GetByShiprocketOrderIdAsync(long shiprocketOrderId)
+    {
+        return _db.OrderShipments
+            .FirstOrDefaultAsync(orderShipment => orderShipment.ShiprocketOrderId == shiprocketOrderId);
     }
 }

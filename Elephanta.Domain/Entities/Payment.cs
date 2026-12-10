@@ -1,4 +1,5 @@
 using Elephanta.Domain.Common;
+using Elephanta.Domain.Enums;
 
 namespace Elephanta.Domain.Entities;
 
@@ -10,15 +11,19 @@ public class Payment : BaseEntity
 
     public string Provider { get; set; } = null!;
 
-    public string PaymentMethod { get; set; } = null!;
+    public PaymentMethod PaymentMethod { get; set; }
 
     public string? ProviderReference { get; set; }
+
+    public string? ProviderOrderId { get; set; }
+
+    public string? ProviderSignature { get; set; }
 
     public decimal Amount { get; set; }
 
     public string? Currency { get; set; }
 
-    public string Status { get; set; } = "Pending";
+    public PaymentStatus Status { get; set; } = PaymentStatus.Pending;
 
     public DateTime? PaidAt { get; set; }
 

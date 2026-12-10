@@ -13,6 +13,8 @@ public class OfferUsageConfiguration : IEntityTypeConfiguration<OfferUsage>
         builder.HasKey(x => x.Id);
 
         builder.Property(x => x.DiscountAmount).HasColumnType("decimal(18,4)");
+        builder.Property(x => x.GuestEmail).HasMaxLength(255);
+        builder.Property(x => x.GuestPhoneNumber).HasMaxLength(50);
 
         builder.Property(x => x.UsedAt).IsRequired();
 
@@ -24,6 +26,7 @@ public class OfferUsageConfiguration : IEntityTypeConfiguration<OfferUsage>
         builder.HasOne(x => x.User)
             .WithMany()
             .HasForeignKey(x => x.UserId)
-            .OnDelete(DeleteBehavior.SetNull);
+            .OnDelete(DeleteBehavior.SetNull)
+            .IsRequired(false);
     }
 }

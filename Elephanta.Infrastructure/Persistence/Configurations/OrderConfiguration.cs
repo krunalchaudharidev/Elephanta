@@ -21,6 +21,7 @@ public class OrderConfiguration : IEntityTypeConfiguration<Order>
 
         builder.Property(x => x.Status)
             .IsRequired()
+            .HasConversion<string>()
             .HasMaxLength(50);
 
         builder.Property(x => x.Currency)
@@ -36,6 +37,7 @@ public class OrderConfiguration : IEntityTypeConfiguration<Order>
         builder.Property(x => x.DiscountAmount).HasColumnType("decimal(18,4)");
         builder.Property(x => x.TaxAmount).HasColumnType("decimal(18,4)");
         builder.Property(x => x.ShippingAmount).HasColumnType("decimal(18,4)");
+        builder.Property(x => x.ShippingCost).HasColumnType("decimal(18,4)");
         builder.Property(x => x.TotalAmount).HasColumnType("decimal(18,4)");
 
         builder.HasOne(x => x.User)

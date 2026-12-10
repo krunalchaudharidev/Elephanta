@@ -54,6 +54,7 @@ public static class DependencyInjection
         services.AddScoped<IOrderRepository, OrderRepository>();
         services.AddScoped<IOrderService, OrderService>();
         services.AddScoped<IPaymentRepository, PaymentRepository>();
+        services.AddScoped<IRazorPaymentService, RazorPaymentService>();
 
         return services;
     }

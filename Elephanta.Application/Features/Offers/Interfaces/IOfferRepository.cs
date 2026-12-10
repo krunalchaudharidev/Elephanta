@@ -12,6 +12,12 @@ public interface IOfferRepository
     Task UpdateOfferAsync(Offer offer);
     Task<Offer?> GetOfferByIdAsync(Guid id);
     Task<Offer?> GetOfferByCodeAsync(string code);
+    Task<int> GetCustomerUsageCountAsync(
+        Guid offerId,
+        Guid? userId,
+        string? guestEmail,
+        string? guestPhoneNumber);
+    Task AddOfferUsageAsync(OfferUsage usage);
     Task<PagedResult<Offer>> GetOffersAsync(int pageNumber, int pageSize);
     Task<PagedResult<Offer>> SearchOffersAsync(string? name, string? code, string? sort, bool? isActive, int pageNumber, int pageSize, bool includeExpired = false);
 

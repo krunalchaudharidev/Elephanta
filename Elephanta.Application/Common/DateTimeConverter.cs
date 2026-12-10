@@ -1,9 +1,12 @@
 using System;
+using System.Globalization;
 
 namespace Elephanta.Application.Common;
 
 public static class DateTimeConverter
 {
+    private const string ShiprocketTimestampFormat = "yyyy-MM-dd HH:mm:ss";
+
     // Convert a DateTime representing IST to UTC
     public static DateTime ConvertIstToUtc(DateTime dt)
     {
@@ -56,5 +59,22 @@ public static class DateTimeConverter
         }
 
         return TimeZoneInfo.ConvertTimeFromUtc(utc, istZone);
+    }
+
+    public static string FormatTimestampInIst(DateTime timestamp)
+    {
+        return ConvertUtcToIst(timestamp).ToString("dd MMM yyyy · hh:mm tt", CultureInfo.InvariantCulture);
+    }
+
+    public static DateTimeOffset? ParseShiprocketTimestamp(string? value)
+    {
+        return DateTimeOffset.TryParseExact(
+            value,
+            ShiprocketTimestampFormat,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out var timestamp)
+            ? timestamp
+            : null;
     }
 }

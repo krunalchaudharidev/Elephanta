@@ -11,4 +11,6 @@ public interface IPaymentRepository
     Task<Payment?> GetByIdAsync(Guid id);
 
     Task<Payment?> GetByOrderIdAsync(Guid orderId);
+
+    Task<Payment?> GetByProviderOrderIdAsync(string providerOrderId);
 }

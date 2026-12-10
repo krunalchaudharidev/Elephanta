@@ -18,9 +18,12 @@ public class PaymentConfiguration : IEntityTypeConfiguration<Payment>
 
         builder.Property(x => x.PaymentMethod)
             .IsRequired()
+            .HasConversion<string>()
             .HasMaxLength(20);
 
         builder.Property(x => x.ProviderReference).HasMaxLength(200);
+        builder.Property(x => x.ProviderOrderId).HasMaxLength(100);
+        builder.Property(x => x.ProviderSignature).HasMaxLength(255);
         builder.Property(x => x.Amount).HasColumnType("decimal(18,4)");
 
         builder.Property(x => x.Currency)
@@ -28,6 +31,7 @@ public class PaymentConfiguration : IEntityTypeConfiguration<Payment>
 
         builder.Property(x => x.Status)
             .IsRequired()
+            .HasConversion<string>()
             .HasMaxLength(50);
 
         builder.Property(x => x.FailureReason).HasMaxLength(1000);

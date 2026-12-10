@@ -1,4 +1,5 @@
 using Elephanta.Domain.Common;
+using Elephanta.Domain.Enums;
 
 namespace Elephanta.Domain.Entities;
 
@@ -14,7 +15,7 @@ public class Order : BaseEntity
 
     public string? GuestPhoneNumber { get; set; }
 
-    public string Status { get; set; } = "Pending";
+    public OrderStatus Status { get; set; } = OrderStatus.Pending;
 
     public decimal Subtotal { get; set; }
 
@@ -22,7 +23,9 @@ public class Order : BaseEntity
 
     public decimal TaxAmount { get; set; }
 
-    public decimal ShippingAmount { get; set; }
+    public decimal ShippingAmount { get; set; }  // Amount charged to customer
+
+    public decimal ShippingCost { get; set; } // Amount charged by Shiprocket
 
     public decimal TotalAmount { get; set; }
 

@@ -25,5 +25,17 @@ namespace Elephanta.Application.Common
             Message = message;
             Id = id;
         }
+
+    }
+
+    public class ApiResponse<T> : ApiResponse
+    {
+        public T? Data { get; set; }
+
+        public ApiResponse(bool isSuccess, string message, T data)
+            : base(isSuccess, message)
+        {
+            Data = data;
+        }
     }
 }

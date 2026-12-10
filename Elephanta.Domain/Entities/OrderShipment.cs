@@ -1,4 +1,5 @@
 using Elephanta.Domain.Common;
+using Elephanta.Domain.Enums;
 
 namespace Elephanta.Domain.Entities;
 
@@ -18,7 +19,7 @@ public class OrderShipment : BaseEntity
     public decimal BreadthCm { get; set; } = 10.00m;
     public decimal HeightCm { get; set; } = 10.00m;
 
-    public string ShipmentStatus { get; set; } = "Pending";
+    public ShiprocketShipmentStatus ShipmentStatus { get; set; } = ShiprocketShipmentStatus.PickupQueued;
     public bool IsPickupScheduled { get; set; }
     public DateTimeOffset? PickupScheduledDate { get; set; }
     public DateTimeOffset? EstimatedDeliveryDate { get; set; }

@@ -42,6 +42,7 @@ public class OrderRepository : IOrderRepository
             .Include(order => order.Payments)
             .Include(order => order.User)
             .Include(order => order.OrderShipments)
+            .Include(order => order.StatusHistory)
             .FirstOrDefaultAsync(order => order.Id == id);
     }
 }
