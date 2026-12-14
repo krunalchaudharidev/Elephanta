@@ -29,6 +29,7 @@ public sealed class RazorPaymentOrderResponse
     public string Currency { get; init; } = string.Empty;
 
     [JsonPropertyName("notes")]
+    [JsonConverter(typeof(RazorPaymentOrderNotesConverter))]
     public Dictionary<string, string?> Notes { get; init; } = new();
 
     [JsonPropertyName("offer_id")]

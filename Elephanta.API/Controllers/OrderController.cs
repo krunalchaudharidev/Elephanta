@@ -64,7 +64,79 @@ public class OrderController : ControllerBase
         var userId = ClaimsHelper.GetUserIdFromClaims(User);
         var response = await _orderService.PlaceOrderAsync(userId, sessionId, request, cancellationToken);
 
-        return CreatedAtAction(nameof(PlaceOrderAsync), new { id = response.OrderId }, response);
+        return StatusCode(StatusCodes.Status201Created, response);
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.UserOrAdmin)]
+    [HttpGet("my-orders/{orderId:guid}")]
+    public async Task<IActionResult> GetMyOrderAsync(Guid orderId)
+    {
+        var userId = ClaimsHelper.GetUserIdFromClaims(User);
+        if (!userId.HasValue)
+        {
+            return Unauthorized(new ApiResponse(false, "Unauthorized"));
+        }
+
+        var order = await _orderService.GetMyOrderAsync(userId.Value, orderId);
+        if (order is null)
+        {
+            return NotFound(new ApiResponse(false, "Order not found"));
+        }
+
+        return Ok(order);
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.UserOrAdmin)]
+    [HttpGet("my-orders")]
+    public async Task<IActionResult> GetMyOrdersAsync(
+        [FromQuery] string filter = "All",
+        CancellationToken cancellationToken = default)
+    {
+        var userId = ClaimsHelper.GetUserIdFromClaims(User);
+        if (!userId.HasValue)
+        {
+            return Unauthorized(new ApiResponse(false, "Unauthorized"));
+        }
+
+        var result = await _orderService.GetMyOrdersAsync(userId.Value, filter, cancellationToken);
+        if (!result.IsValidFilter)
+        {
+            return BadRequest(new ApiResponse(false, "Filter must be All, Processing, Shipped, or Delivered."));
+        }
+
+        return Ok(result.Orders);
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    [HttpGet("admin/orders")]
+    public async Task<IActionResult> GetOrdersForAdminAsync(
+        [FromQuery] string filter = "All",
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 10,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _orderService.GetOrdersForAdminAsync(
+            pageNumber,
+            pageSize,
+            filter,
+            cancellationToken);
+        if (!result.IsValidRequest)
+        {
+            return BadRequest(new ApiResponse(false,
+                "Filter must be All, Processing, Shipped, or Delivered; pageNumber must be positive and pageSize must be between 1 and 100."));
+        }
+
+        return Ok(result.Orders);
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    [HttpGet("admin/orders/{orderId:guid}")]
+    public async Task<IActionResult> GetOrderDetailsForAdminAsync(Guid orderId)
+    {
+        var order = await _orderService.GetOrderDetailsForAdminAsync(orderId);
+        return order is null
+            ? NotFound(new ApiResponse(false, "Order not found"))
+            : Ok(order);
     }
 
     [HttpPost("courier-serviceability")]
@@ -442,7 +514,8 @@ public class OrderController : ControllerBase
             return Ok(new OrderTrackingResponse
             {
                 OrderNumber = order.OrderNumber,
-                Status = OrderStatus.Cancelled.ToString(),
+                OrderStatus = OrderStatus.Cancelled.ToString(),
+                ShipmentStatus = ShiprocketShipmentStatus.Cancelled.ToString(),
                 TrackingHistory =
                 [
                     new OrderTrackingHistoryItem
@@ -486,7 +559,8 @@ public class OrderController : ControllerBase
         return Ok(new OrderTrackingResponse
         {
             OrderNumber = order.OrderNumber,
-            Status = shipmentTrack?.CurrentStatus ?? orderShipment.ShipmentStatus.ToString(),
+            OrderStatus = order.Status.ToString(),
+            ShipmentStatus = shipmentTrack?.CurrentStatus ?? orderShipment.ShipmentStatus.ToString(),
             EstimatedDelivery = trackingData?.Etd
                 ?? shipmentTrack?.EstimatedDeliveryDate
                 ?? orderShipment.EstimatedDeliveryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),

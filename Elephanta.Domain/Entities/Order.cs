@@ -15,6 +15,10 @@ public class Order : BaseEntity
 
     public string? GuestPhoneNumber { get; set; }
 
+    public Guid? CartId { get; set; }
+
+    public Guid? OfferId { get; set; }
+
     public OrderStatus Status { get; set; } = OrderStatus.Pending;
 
     public decimal Subtotal { get; set; }

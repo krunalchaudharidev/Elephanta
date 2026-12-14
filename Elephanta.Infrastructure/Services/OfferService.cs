@@ -21,6 +21,7 @@ public class OfferService : IOfferService
     public Task<Offer?> GetOfferByIdAsync(Guid id) => _repo.GetOfferByIdAsync(id);
     public Task<Offer?> GetOfferByCodeAsync(string code) => _repo.GetOfferByCodeAsync(code);
     public Task AddOfferUsageAsync(OfferUsage usage) => _repo.AddOfferUsageAsync(usage);
+    public Task ReleaseOfferUsageForOrderAsync(Guid orderId) => _repo.ReleaseOfferUsageForOrderAsync(orderId);
 
     public async Task<(bool IsValid, decimal Discount, string? Error)> TryCalculateCouponDiscountAsync(
         Offer? offer,

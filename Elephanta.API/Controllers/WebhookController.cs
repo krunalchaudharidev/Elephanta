@@ -22,6 +22,7 @@ public class WebhookController : ControllerBase
     private readonly IOrderRepository _orderRepository;
     private readonly IOrderShipmentRepository _orderShipmentRepository;
     private readonly IPaymentRepository _paymentRepository;
+    private readonly IOrderService _orderService;
     private readonly IUserRepository _userRepository;
     private readonly IConfiguration _configuration;
 
@@ -29,12 +30,14 @@ public class WebhookController : ControllerBase
         IOrderRepository orderRepository,
         IOrderShipmentRepository orderShipmentRepository,
         IPaymentRepository paymentRepository,
+        IOrderService orderService,
         IUserRepository userRepository,
         IConfiguration configuration)
     {
         _orderRepository = orderRepository;
         _orderShipmentRepository = orderShipmentRepository;
         _paymentRepository = paymentRepository;
+        _orderService = orderService;
         _userRepository = userRepository;
         _configuration = configuration;
     }
@@ -152,6 +155,27 @@ public class WebhookController : ControllerBase
                 return BadRequest(new ApiResponse(false, "Razorpay order ID is missing from the event."));
             }
 
+            var providerPaymentId = ReadString(paymentEntity, "id") ?? ReadString(orderEntity, "payment_id");
+            var isPaid = eventName is "payment.captured" or "order.paid";
+            if (isPaid)
+            {
+                if (string.IsNullOrWhiteSpace(providerPaymentId))
+                {
+                    return BadRequest(new ApiResponse(false, "Razorpay payment ID is missing from the event."));
+                }
+
+                var confirmed = await _orderService.ConfirmPrepaidPaymentAsync(
+                    providerOrderId,
+                    providerPaymentId,
+                    cancellationToken: cancellationToken);
+                if (!confirmed)
+                {
+                    return Conflict(new ApiResponse(false, "Razorpay payment could not be confirmed."));
+                }
+
+                return Ok(new ApiResponse(true, "Razorpay payment webhook processed successfully."));
+            }
+
             var payment = await _paymentRepository.GetByProviderOrderIdAsync(providerOrderId);
             if (payment is null)
             {
@@ -164,20 +188,12 @@ public class WebhookController : ControllerBase
                 payment.Provider = provider;
             }
 
-            var providerPaymentId = ReadString(paymentEntity, "id") ?? ReadString(orderEntity, "payment_id");
             if (!string.IsNullOrWhiteSpace(providerPaymentId))
             {
                 payment.ProviderReference = providerPaymentId;
             }
 
-            var isPaid = eventName is "payment.captured" or "order.paid";
-            if (isPaid)
-            {
-                payment.Status = PaymentStatus.Paid;
-                payment.PaidAt ??= DateTime.UtcNow;
-                payment.FailureReason = null;
-            }
-            else if (payment.Status != PaymentStatus.Paid)
+            if (payment.Status != PaymentStatus.Paid)
             {
                 payment.Status = PaymentStatus.Failed;
                 var failureReason = ReadString(paymentEntity, "error_description");
@@ -196,31 +212,6 @@ public class WebhookController : ControllerBase
             }
 
             await _paymentRepository.UpdateAsync(payment);
-
-            if (isPaid)
-            {
-                var order = await _orderRepository.GetByIdWithDetailsAsync(payment.OrderId);
-                if (order is null)
-                {
-                    return NotFound(new ApiResponse(false, "Order not found for Razorpay payment."));
-                }
-
-                if (order.Status == OrderStatus.Pending)
-                {
-                    var previousStatus = order.Status;
-                    order.Status = OrderStatus.Confirmed;
-                    order.StatusHistory.Add(new OrderStatusHistory
-                    {
-                        Id = Guid.NewGuid(),
-                        OrderId = order.Id,
-                        PreviousStatus = previousStatus.ToString(),
-                        NewStatus = order.Status.ToString(),
-                        Note = $"Order confirmed by Razorpay event: {eventName}.",
-                        CreatedAt = DateTime.UtcNow
-                    });
-                    await _orderRepository.UpdateAsync(order);
-                }
-            }
 
             return Ok(new ApiResponse(true, "Razorpay payment webhook processed successfully."));
         }

@@ -1,5 +1,6 @@
 using Elephanta.Application.Features.Payments.Interfaces;
 using Elephanta.Domain.Entities;
+using Elephanta.Domain.Enums;
 using Elephanta.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -51,5 +52,42 @@ public class PaymentRepository : IPaymentRepository
         ArgumentException.ThrowIfNullOrWhiteSpace(providerOrderId);
 
         return _db.Payments.FirstOrDefaultAsync(payment => payment.ProviderOrderId == providerOrderId);
+    }
+
+    public async Task<bool> TryMarkPaidAsync(
+        string providerOrderId,
+        string providerPaymentId,
+        string? providerSignature,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerOrderId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerPaymentId);
+
+        var now = DateTime.UtcNow;
+        var updatedCount = await _db.Payments
+            .Where(payment => payment.ProviderOrderId == providerOrderId &&
+                payment.PaymentMethod == PaymentMethod.Prepaid &&
+                payment.Status != PaymentStatus.Paid)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(payment => payment.Status, PaymentStatus.Paid)
+                .SetProperty(payment => payment.ProviderReference, providerPaymentId)
+                .SetProperty(payment => payment.ProviderSignature, providerSignature)
+                .SetProperty(payment => payment.PaidAt, now)
+                .SetProperty(payment => payment.UpdatedAt, now), cancellationToken);
+
+        return updatedCount == 1;
+    }
+
+    public Task<PaymentStatus?> GetStatusByProviderOrderIdAsync(
+        string providerOrderId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerOrderId);
+
+        return _db.Payments
+            .AsNoTracking()
+            .Where(payment => payment.ProviderOrderId == providerOrderId)
+            .Select(payment => (PaymentStatus?)payment.Status)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 }

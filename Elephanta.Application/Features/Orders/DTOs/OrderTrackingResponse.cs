@@ -4,7 +4,9 @@ public sealed class OrderTrackingResponse
 {
     public string OrderNumber { get; set; } = string.Empty;
 
-    public string? Status { get; set; }
+    public string? OrderStatus { get; set; }
+
+    public string? ShipmentStatus { get; set; }
 
     public string? EstimatedDelivery { get; set; }
 

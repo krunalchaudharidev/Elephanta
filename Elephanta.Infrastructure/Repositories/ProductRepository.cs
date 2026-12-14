@@ -88,6 +88,88 @@ public class ProductRepository : IProductRepository
         await _db.SaveChangesAsync();
     }
 
+    public async Task<bool> ApplyProductSaleAsync(
+        Guid productId,
+        int quantity,
+        bool isCod,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(quantity);
+
+        var updatedCount = await _db.Products
+            .Where(product => product.Id == productId && product.StockQuantity >= quantity)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(product => product.StockQuantity, product => product.StockQuantity - quantity)
+                    .SetProperty(
+                        product => product.ReservedQuantity,
+                        product => isCod
+                            ? product.ReservedQuantity
+                            : product.ReservedQuantity >= quantity ? product.ReservedQuantity - quantity : 0)
+                    .SetProperty(product => product.SoldQuantity, product => product.SoldQuantity + quantity)
+                    .SetProperty(product => product.UpdatedAt, DateTime.UtcNow),
+                cancellationToken);
+
+        return updatedCount > 0;
+    }
+
+    public async Task<bool> ReserveProductQuantityAsync(
+        Guid productId,
+        int quantity,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(quantity);
+
+        var updatedCount = await _db.Products
+            .Where(product => product.Id == productId && product.StockQuantity - product.ReservedQuantity >= quantity)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(product => product.ReservedQuantity, product => product.ReservedQuantity + quantity)
+                    .SetProperty(product => product.UpdatedAt, DateTime.UtcNow),
+                cancellationToken);
+
+        return updatedCount > 0;
+    }
+
+    public async Task ReleaseReservedProductQuantityAsync(
+        Guid productId,
+        int quantity,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(quantity);
+
+        await _db.Products
+            .Where(product => product.Id == productId)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(
+                        product => product.ReservedQuantity,
+                        product => product.ReservedQuantity >= quantity
+                            ? product.ReservedQuantity - quantity
+                            : 0)
+                    .SetProperty(product => product.UpdatedAt, DateTime.UtcNow),
+                cancellationToken);
+    }
+
+    public async Task RestoreProductSaleAsync(
+        Guid productId,
+        int quantity,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(quantity);
+
+        await _db.Products
+            .Where(product => product.Id == productId)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(product => product.StockQuantity, product => product.StockQuantity + quantity)
+                    .SetProperty(
+                        product => product.SoldQuantity,
+                        product => product.SoldQuantity >= quantity ? product.SoldQuantity - quantity : 0)
+                    .SetProperty(product => product.UpdatedAt, DateTime.UtcNow),
+                cancellationToken);
+    }
+
     public async Task<Product?> GetProductByIdAsync(Guid id)
     {
         return await _db.Products

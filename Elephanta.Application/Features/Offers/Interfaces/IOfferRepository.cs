@@ -18,6 +18,7 @@ public interface IOfferRepository
         string? guestEmail,
         string? guestPhoneNumber);
     Task AddOfferUsageAsync(OfferUsage usage);
+    Task ReleaseOfferUsageForOrderAsync(Guid orderId);
     Task<PagedResult<Offer>> GetOffersAsync(int pageNumber, int pageSize);
     Task<PagedResult<Offer>> SearchOffersAsync(string? name, string? code, string? sort, bool? isActive, int pageNumber, int pageSize, bool includeExpired = false);
 

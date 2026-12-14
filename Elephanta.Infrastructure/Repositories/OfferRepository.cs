@@ -74,6 +74,32 @@ public class OfferRepository : IOfferRepository
         await _db.SaveChangesAsync();
     }
 
+    public async Task ReleaseOfferUsageForOrderAsync(Guid orderId)
+    {
+        var usages = await _db.OfferUsages
+            .Where(usage => usage.OrderId == orderId)
+            .ToListAsync();
+        if (usages.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var group in usages.GroupBy(usage => usage.OfferId))
+        {
+            var usageCount = group.Count();
+            await _db.Offers
+                .Where(offer => offer.Id == group.Key)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(
+                        offer => offer.UsageCount,
+                        offer => offer.UsageCount >= usageCount ? offer.UsageCount - usageCount : 0)
+                    .SetProperty(offer => offer.UpdatedAt, DateTime.UtcNow));
+        }
+
+        _db.OfferUsages.RemoveRange(usages);
+        await _db.SaveChangesAsync();
+    }
+
     public async Task<PagedResult<Offer>> GetOffersAsync(int pageNumber, int pageSize)
     {
         // Exclude soft-deleted offers

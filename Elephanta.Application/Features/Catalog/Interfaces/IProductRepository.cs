@@ -19,6 +19,23 @@ public interface IProductRepository
     // Product
     Task<Product> AddProductAsync(Product product);
     Task UpdateProductAsync(Product product);
+    Task<bool> ApplyProductSaleAsync(
+        Guid productId,
+        int quantity,
+        bool isCod,
+        CancellationToken cancellationToken = default);
+    Task<bool> ReserveProductQuantityAsync(
+        Guid productId,
+        int quantity,
+        CancellationToken cancellationToken = default);
+    Task ReleaseReservedProductQuantityAsync(
+        Guid productId,
+        int quantity,
+        CancellationToken cancellationToken = default);
+    Task RestoreProductSaleAsync(
+        Guid productId,
+        int quantity,
+        CancellationToken cancellationToken = default);
     Task<Product?> GetProductByIdAsync(Guid id);
     Task<PagedResult<Product>> GetProductsAsync(int pageNumber, int pageSize);
     Task<List<ProductRecommendationResponse>> GetYouMayAlsoLikeAsync(Guid productId, Guid categoryId, decimal price, int count);
