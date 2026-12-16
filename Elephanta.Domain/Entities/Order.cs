@@ -44,4 +44,6 @@ public class Order : BaseEntity
     public ICollection<OrderShipment> OrderShipments { get; set; } = new List<OrderShipment>();
 
     public ICollection<OrderStatusHistory> StatusHistory { get; set; } = new List<OrderStatusHistory>();
+
+    public ICollection<ReturnRequest> ReturnRequests { get; set; } = new List<ReturnRequest>();
 }

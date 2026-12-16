@@ -23,4 +23,6 @@ public class OrderItem : BaseEntity
     public decimal DiscountAmount { get; set; }
 
     public decimal LineTotal { get; set; }
+
+    public ICollection<ReturnRequestItem> ReturnRequestItems { get; set; } = new List<ReturnRequestItem>();
 }

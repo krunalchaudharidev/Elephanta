@@ -53,6 +53,10 @@ public class ElephantaDbContext : DbContext
     public DbSet<Payment> Payments { get; set; } = null!;
     public DbSet<OrderShipment> OrderShipments { get; set; } = null!;
     public DbSet<OrderStatusHistory> OrderStatusHistories { get; set; } = null!;
+
+    public DbSet<ReturnRequest> ReturnRequests { get; set; } = null!;
+    public DbSet<ReturnRequestItem> ReturnRequestItems { get; set; } = null!;
+
     public DbSet<WebsiteSetting> WebsiteSettings { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -75,6 +79,8 @@ public class ElephantaDbContext : DbContext
         modelBuilder.ApplyConfiguration(new PaymentConfiguration());
         modelBuilder.ApplyConfiguration(new OrderShipmentConfiguration());
         modelBuilder.ApplyConfiguration(new OrderStatusHistoryConfiguration());
+        modelBuilder.ApplyConfiguration(new ReturnRequestConfiguration());
+        modelBuilder.ApplyConfiguration(new ReturnRequestItemConfiguration());
         modelBuilder.ApplyConfiguration(new ProductImageConfiguration());
         modelBuilder.ApplyConfiguration(new ProductConfiguration());
         modelBuilder.ApplyConfiguration(new ProductReviewConfiguration());
@@ -102,6 +108,8 @@ public class ElephantaDbContext : DbContext
         modelBuilder.Entity<Payment>();
         modelBuilder.Entity<OrderShipment>();
         modelBuilder.Entity<OrderStatusHistory>();
+        modelBuilder.Entity<ReturnRequest>();
+        modelBuilder.Entity<ReturnRequestItem>();
         modelBuilder.Entity<ProductImage>();
         modelBuilder.Entity<Product>();
         modelBuilder.Entity<ProductReview>();

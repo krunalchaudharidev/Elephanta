@@ -44,13 +44,13 @@ public static class MediaHelper
         var ext = (fileName != null) ? Path.GetExtension(fileName).ToLowerInvariant() : string.Empty;
         if (detected == MediaType.Image)
         {
-            var allowedImageExt = new[] { ".png", ".jpg", ".jpeg" };
+            var allowedImageExt = new[] { ".png", ".jpg", ".jpeg", ".webp", ".avif" };
             return Array.IndexOf(allowedImageExt, ext) >= 0;
         }
 
         if (detected == MediaType.Video)
         {
-            var allowedVideoExt = new[] { ".mp4" };
+            var allowedVideoExt = new[] { ".mp4", ".webm", ".mov" };
             return Array.IndexOf(allowedVideoExt, ext) >= 0;
         }
 
