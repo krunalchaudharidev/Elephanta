@@ -101,7 +101,7 @@ public class OrderController : ControllerBase
         var result = await _orderService.GetMyOrdersAsync(userId.Value, filter, cancellationToken);
         if (!result.IsValidFilter)
         {
-            return BadRequest(new ApiResponse(false, "Filter must be All, Processing, Shipped, or Delivered."));
+            return BadRequest(new ApiResponse(false, "Filter must be All, Processing, Shipped, Delivered, or Cancelled."));
         }
 
         return Ok(result.Orders);
@@ -123,7 +123,7 @@ public class OrderController : ControllerBase
         if (!result.IsValidRequest)
         {
             return BadRequest(new ApiResponse(false,
-                "Filter must be All, Processing, Shipped, or Delivered; pageNumber must be positive and pageSize must be between 1 and 100."));
+                "Filter must be All, Processing, Shipped, Delivered, or Cancelled; pageNumber must be positive and pageSize must be between 1 and 100."));
         }
 
         return Ok(result.Orders);
@@ -472,6 +472,12 @@ public class OrderController : ControllerBase
         [FromQuery] string? email,
         CancellationToken cancellationToken)
     {
+        orderNumber = orderNumber.Trim();
+        if (!orderNumber.StartsWith("ORD-", StringComparison.OrdinalIgnoreCase))
+        {
+            orderNumber = $"ORD-{orderNumber}";
+        }
+
         var hasPhoneNumber = !string.IsNullOrWhiteSpace(phoneNumber);
         var hasEmail = !string.IsNullOrWhiteSpace(email);
         if (hasPhoneNumber == hasEmail)

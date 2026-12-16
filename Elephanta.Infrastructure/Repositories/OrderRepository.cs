@@ -70,11 +70,6 @@ public class OrderRepository : IOrderRepository
 
         return await query
             .AsNoTracking()
-            .AsSplitQuery()
-            .Include(order => order.Items)
-            .Include(order => order.Addresses)
-            .Include(order => order.Payments)
-            .Include(order => order.StatusHistory)
             .OrderByDescending(order => order.CreatedAt)
             .ToListAsync(cancellationToken);
     }
@@ -103,6 +98,7 @@ public class OrderRepository : IOrderRepository
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await query
             .Include(order => order.User)
+            .Include(order => order.Addresses)
             .OrderByDescending(order => order.CreatedAt)
             .Skip((pageNumber - 1) * pageSize)
             .Take(pageSize)
@@ -115,6 +111,36 @@ public class OrderRepository : IOrderRepository
             PageNumber = pageNumber,
             PageSize = pageSize
         };
+    }
+
+    public Task<List<OfferUsage>> GetOfferUsagesByOrderIdAsync(
+        Guid orderId,
+        CancellationToken cancellationToken = default)
+    {
+        return _db.OfferUsages
+            .AsNoTracking()
+            .Include(usage => usage.Offer)
+            .Where(usage => usage.OrderId == orderId)
+            .OrderBy(usage => usage.UsedAt)
+            .ToListAsync(cancellationToken);
+    }
+
+    public Task<List<OfferUsage>> GetOfferUsagesByOrderIdsAsync(
+        IReadOnlyCollection<Guid> orderIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(orderIds);
+        if (orderIds.Count == 0)
+        {
+            return Task.FromResult(new List<OfferUsage>());
+        }
+
+        return _db.OfferUsages
+            .AsNoTracking()
+            .Include(usage => usage.Offer)
+            .Where(usage => usage.OrderId.HasValue && orderIds.Contains(usage.OrderId.Value))
+            .OrderBy(usage => usage.UsedAt)
+            .ToListAsync(cancellationToken);
     }
 
     public async Task<bool> TryCancelPendingOrderAsync(

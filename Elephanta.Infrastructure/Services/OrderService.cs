@@ -61,12 +61,18 @@ public class OrderService : IOrderService
     public async Task<OrderDetailsResponse?> GetMyOrderAsync(Guid userId, Guid orderId)
     {
         var order = await _orderRepository.GetByIdWithDetailsAsync(orderId);
-        return order is null || order.UserId != userId
-            ? null
-            : ToOrderDetailsResponse(order);
+        if (order is null || order.UserId != userId)
+        {
+            return null;
+        }
+
+        var response = ToOrderDetailsResponse(order);
+        response.OfferUsages = MapOfferUsages(
+            await _orderRepository.GetOfferUsagesByOrderIdAsync(order.Id));
+        return response;
     }
 
-    public async Task<(bool IsValidFilter, List<OrderDetailsResponse> Orders)> GetMyOrdersAsync(
+    public async Task<(bool IsValidFilter, List<MyOrderSummaryResponse> Orders)> GetMyOrdersAsync(
         Guid userId,
         string filter,
         CancellationToken cancellationToken = default)
@@ -76,8 +82,24 @@ public class OrderService : IOrderService
             return (false, []);
         }
 
-        var orders = await _orderRepository.GetByUserIdAsync(userId, statuses, cancellationToken);
-        return (true, orders.Select(ToOrderDetailsResponse).ToList());
+        var customerStatuses = (statuses ?? Enum.GetValues<OrderStatus>())
+            .Where(status => status != OrderStatus.Pending)
+            .ToArray();
+        var orders = await _orderRepository.GetByUserIdAsync(userId, customerStatuses, cancellationToken);
+        var responses = orders.Select(order => new MyOrderSummaryResponse
+        {
+            Id = order.Id,
+            OrderNumber = order.OrderNumber,
+            Status = order.Status.ToString(),
+            Subtotal = order.Subtotal,
+            DiscountAmount = order.DiscountAmount,
+            TaxAmount = order.TaxAmount,
+            ShippingAmount = order.ShippingAmount,
+            TotalAmount = order.TotalAmount,
+            Currency = order.Currency,
+            CreatedAt = order.CreatedAt
+        }).ToList();
+        return (true, responses);
     }
 
     public async Task<(bool IsValidRequest, PagedResult<AdminOrderSummaryResponse> Orders)> GetOrdersForAdminAsync(
@@ -115,7 +137,26 @@ public class OrderService : IOrderService
     public async Task<AdminOrderDetailsResponse?> GetOrderDetailsForAdminAsync(Guid orderId)
     {
         var order = await _orderRepository.GetByIdWithDetailsAsync(orderId);
-        return order is null ? null : ToAdminOrderDetailsResponse(order);
+        if (order is null)
+        {
+            return null;
+        }
+
+        var response = ToAdminOrderDetailsResponse(order);
+        var offerUsages = await _orderRepository.GetOfferUsagesByOrderIdAsync(orderId);
+        response.OfferUsages = offerUsages.Select(usage => new OrderOfferUsageDetailsResponse
+        {
+            Id = usage.Id,
+            OfferId = usage.OfferId,
+            OfferName = usage.Offer?.Name,
+            OfferCode = usage.Offer?.Code,
+            UserId = usage.UserId,
+            GuestEmail = usage.GuestEmail,
+            GuestPhoneNumber = usage.GuestPhoneNumber,
+            DiscountAmount = usage.DiscountAmount,
+            UsedAt = usage.UsedAt
+        }).ToList();
+        return response;
     }
 
     public async Task<PlaceOrderResponse> PlaceOrderAsync(
@@ -268,6 +309,7 @@ public class OrderService : IOrderService
                     Currency = reusablePayment.Currency ?? reusablePendingOrder.Currency ?? "INR"
                 };
             }
+
         }
 
         await CancelPendingOrdersAsync(
@@ -593,6 +635,9 @@ public class OrderService : IOrderService
             case "DELIVERED":
                 statuses = [OrderStatus.Delivered];
                 return true;
+            case "CANCELLED":
+                statuses = [OrderStatus.Cancelled];
+                return true;
             default:
                 statuses = null;
                 return false;
@@ -655,6 +700,22 @@ public class OrderService : IOrderService
         };
     }
 
+    private static List<OrderOfferUsageDetailsResponse> MapOfferUsages(IEnumerable<OfferUsage> usages)
+    {
+        return usages.Select(usage => new OrderOfferUsageDetailsResponse
+        {
+            Id = usage.Id,
+            OfferId = usage.OfferId,
+            OfferName = usage.Offer?.Name,
+            OfferCode = usage.Offer?.Code,
+            UserId = usage.UserId,
+            GuestEmail = usage.GuestEmail,
+            GuestPhoneNumber = usage.GuestPhoneNumber,
+            DiscountAmount = usage.DiscountAmount,
+            UsedAt = usage.UsedAt
+        }).ToList();
+    }
+
     private static AdminOrderSummaryResponse ToAdminOrderSummaryResponse(Order order)
     {
         var response = new AdminOrderSummaryResponse();
@@ -707,8 +768,11 @@ public class OrderService : IOrderService
             ? null
             : string.Join(" ", new[] { order.User.FirstName, order.User.MiddleName, order.User.LastName }
                 .Where(name => !string.IsNullOrWhiteSpace(name)));
+        response.UserEmail = order.User?.Email;
+        response.UserPhone = order.User?.PhoneNumber;
         response.GuestEmail = order.GuestEmail;
         response.GuestPhoneNumber = order.GuestPhoneNumber;
+        response.GuestName = order.Addresses.FirstOrDefault(address => string.Equals(address.AddressType, "Shipping", StringComparison.OrdinalIgnoreCase))?.RecipientName;
         response.OrderNumber = order.OrderNumber;
         response.Status = order.Status.ToString();
         response.Subtotal = order.Subtotal;
@@ -1107,10 +1171,10 @@ public class OrderService : IOrderService
             return 0m;
         }
 
-        // Keep courier charges of 50 or less unchanged.
+        // Round courier charges of 50 or less to the nearest whole rupee.
         if (courierRate <= 50m)
         {
-            return courierRate;
+            return decimal.Round(courierRate, 0, MidpointRounding.AwayFromZero);
         }
 
         // Cap courier charges above 50 and up to 100 at 50.
@@ -1120,7 +1184,7 @@ public class OrderService : IOrderService
         }
 
         // Reduce courier charges above 100 by half.
-        return courierRate / 2m;
+        return decimal.Round(courierRate, 0, MidpointRounding.AwayFromZero) / 2m;
     }
 
     private sealed record CourierDetails(

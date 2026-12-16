@@ -8,9 +8,15 @@ public class AdminOrderSummaryResponse
 
     public string? UserName { get; set; }
 
+    public string? UserEmail { get; set; }
+
+    public string? UserPhone { get; set; }
+
     public string? GuestEmail { get; set; }
 
     public string? GuestPhoneNumber { get; set; }
+
+    public string? GuestName { get; set; }
 
     public string OrderNumber { get; set; } = string.Empty;
 
@@ -44,6 +50,31 @@ public sealed class AdminOrderDetailsResponse : AdminOrderSummaryResponse
     public List<OrderShipmentDetailsResponse> Shipments { get; set; } = [];
 
     public List<OrderPaymentDetailsResponse> Payments { get; set; } = [];
+
+    public List<OrderOfferUsageDetailsResponse> OfferUsages { get; set; } = [];
+}
+
+public sealed class MyOrderSummaryResponse
+{
+    public Guid Id { get; set; }
+
+    public string OrderNumber { get; set; } = string.Empty;
+
+    public string Status { get; set; } = string.Empty;
+
+    public decimal Subtotal { get; set; }
+
+    public decimal DiscountAmount { get; set; }
+
+    public decimal TaxAmount { get; set; }
+
+    public decimal ShippingAmount { get; set; }
+
+    public decimal TotalAmount { get; set; }
+
+    public string? Currency { get; set; }
+
+    public DateTime CreatedAt { get; set; }
 }
 
 public sealed class OrderDetailsResponse
@@ -75,6 +106,8 @@ public sealed class OrderDetailsResponse
     public List<OrderPaymentDetailsResponse> Payments { get; set; } = [];
 
     public List<OrderStatusHistoryDetailsResponse> StatusHistory { get; set; } = [];
+
+    public List<OrderOfferUsageDetailsResponse> OfferUsages { get; set; } = [];
 }
 
 public sealed class OrderItemDetailsResponse
@@ -180,4 +213,25 @@ public sealed class OrderShipmentDetailsResponse
     public string? TrackingUrl { get; set; }
 
     public string? Note { get; set; }
+}
+
+public sealed class OrderOfferUsageDetailsResponse
+{
+    public Guid Id { get; set; }
+
+    public Guid OfferId { get; set; }
+
+    public string? OfferName { get; set; }
+
+    public string? OfferCode { get; set; }
+
+    public Guid? UserId { get; set; }
+
+    public string? GuestEmail { get; set; }
+
+    public string? GuestPhoneNumber { get; set; }
+
+    public decimal DiscountAmount { get; set; }
+
+    public DateTime UsedAt { get; set; }
 }

@@ -23,6 +23,14 @@ public interface IOrderRepository
         IReadOnlyCollection<OrderStatus>? statuses = null,
         CancellationToken cancellationToken = default);
 
+    Task<List<OfferUsage>> GetOfferUsagesByOrderIdAsync(
+        Guid orderId,
+        CancellationToken cancellationToken = default);
+
+    Task<List<OfferUsage>> GetOfferUsagesByOrderIdsAsync(
+        IReadOnlyCollection<Guid> orderIds,
+        CancellationToken cancellationToken = default);
+
     Task<bool> TryCancelPendingOrderAsync(
         Guid orderId,
         OrderStatusHistory statusHistory,

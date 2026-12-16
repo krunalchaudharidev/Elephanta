@@ -56,12 +56,19 @@ public class OfferRepository : IOfferRepository
             return usages.CountAsync(usage => usage.UserId == userId.Value);
         }
 
-        var normalizedEmail = guestEmail!.Trim().ToLower();
-        var normalizedPhoneNumber = guestPhoneNumber!.Trim();
+        var normalizedEmail = guestEmail?.Trim().ToLowerInvariant();
+        var normalizedPhoneNumber = guestPhoneNumber?.Trim();
+        var hasEmail = !string.IsNullOrWhiteSpace(normalizedEmail);
+        var hasPhoneNumber = !string.IsNullOrWhiteSpace(normalizedPhoneNumber);
+        if (!hasEmail && !hasPhoneNumber)
+        {
+            return Task.FromResult(0);
+        }
+
         return usages.CountAsync(usage =>
             usage.UserId == null &&
-            usage.GuestEmail != null && usage.GuestEmail.ToLower() == normalizedEmail &&
-            usage.GuestPhoneNumber != null && usage.GuestPhoneNumber.Trim() == normalizedPhoneNumber);
+            ((hasEmail && usage.GuestEmail != null && usage.GuestEmail.ToLower() == normalizedEmail) ||
+             (hasPhoneNumber && usage.GuestPhoneNumber != null && usage.GuestPhoneNumber.Trim() == normalizedPhoneNumber)));
     }
 
     public async Task AddOfferUsageAsync(OfferUsage usage)

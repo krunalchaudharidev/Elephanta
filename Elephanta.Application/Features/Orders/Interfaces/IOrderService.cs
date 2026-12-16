@@ -8,7 +8,7 @@ public interface IOrderService
 {
     Task<OrderDetailsResponse?> GetMyOrderAsync(Guid userId, Guid orderId);
 
-    Task<(bool IsValidFilter, List<OrderDetailsResponse> Orders)> GetMyOrdersAsync(
+    Task<(bool IsValidFilter, List<MyOrderSummaryResponse> Orders)> GetMyOrdersAsync(
         Guid userId,
         string filter,
         CancellationToken cancellationToken = default);
