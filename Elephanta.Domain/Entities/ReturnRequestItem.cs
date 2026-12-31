@@ -19,7 +19,7 @@ public class ReturnRequestItem : BaseEntity
 
     public string? CustomerComments { get; set; }
 
-    public string ProofMediaUrls { get; set; } = "[]";
+    public string ProofMediaIds { get; set; } = "[]";
 
     public ReturnRequestItemStatus ItemStatus { get; set; } = ReturnRequestItemStatus.Pending;
 

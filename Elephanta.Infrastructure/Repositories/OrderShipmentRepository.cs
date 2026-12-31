@@ -47,6 +47,10 @@ public class OrderShipmentRepository : IOrderShipmentRepository
                 .ThenInclude(order => order.User)
             .Include(orderShipment => orderShipment.Order)
                 .ThenInclude(order => order.Addresses)
+            .Include(orderShipment => orderShipment.Order)
+                .ThenInclude(order => order.Items)
+            .Include(orderShipment => orderShipment.Order)
+                .ThenInclude(order => order.Payments)
             .FirstOrDefaultAsync(orderShipment => orderShipment.Order.OrderNumber == orderNumber);
     }
 

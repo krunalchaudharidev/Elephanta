@@ -52,9 +52,11 @@ public static class DependencyInjection
         services.AddScoped<IShiprocketService, ShiprocketService>();
         services.AddScoped<IOrderShipmentRepository, OrderShipmentRepository>();
         services.AddScoped<IOrderRepository, OrderRepository>();
+        services.AddScoped<IReturnRequestRepository, ReturnRequestRepository>();
         services.AddScoped<IOrderService, OrderService>();
         services.AddScoped<IPaymentRepository, PaymentRepository>();
-        services.AddScoped<IRazorPaymentService, RazorPaymentService>();
+        services.AddScoped<IPaymentRefundRepository, PaymentRefundRepository>();
+        services.AddScoped<IPaymentService, PaymentService>();
 
         return services;
     }

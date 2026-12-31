@@ -13,7 +13,7 @@ public class MediaService : IMediaService
 {
     private readonly IMediaRepository _repo;
     private readonly string _contentRoot;
-    private readonly string[] _subFolders = new[] { "category", "offer", "product", "product-review", "user" };
+    private readonly string[] _subFolders = new[] { "category", "offer", "product", "product-review", "user", "order-return" };
 
     public MediaService(IMediaRepository repo)
     {
@@ -23,6 +23,7 @@ public class MediaService : IMediaService
 
     public async Task<MediaDto> SaveAsync(ImageUploadDto dto)
     {
+        const long compressionThresholdBytes = 200 * 1024;
         var uploadsRoot = Path.Combine(_contentRoot, "uploads");
         if (!Directory.Exists(uploadsRoot)) Directory.CreateDirectory(uploadsRoot);
         var folder = _subFolders.Contains(dto?.ModuleType?.ToLower()) ? dto.ModuleType.ToLower() : "product";
@@ -35,44 +36,52 @@ public class MediaService : IMediaService
         var relativePath = Path.Combine("uploads", folder, fileName);
         var fullPath = Path.Combine(_contentRoot, relativePath);
 
-        // Save file (optionally compress). Use Magick.NET (ImageMagick) when compression is requested.
         if (dto.IsCompress)
         {
-            dto.Content.Position = 0;
+            if (dto.Content.CanSeek)
+            {
+                dto.Content.Position = 0;
+            }
 
-            // Read uploaded stream into memory first
             await using var inMs = new MemoryStream();
             await dto.Content.CopyToAsync(inMs);
-            inMs.Position = 0;
-
-            using var image = new MagickImage(inMs);
-
-            var lower = dto.ContentType?.ToLower() ?? string.Empty;
-
-            // Basic compression strategy: strip metadata, optionally reduce quality for JPEG,
-            // and optimize PNG. You can tune Quality and other settings as needed.
-            image.Strip();
-
-            if (lower.Contains("png"))
+            if (inMs.Length <= compressionThresholdBytes)
             {
-                // For PNG, strip metadata and write as PNG. For further optimization consider
-                // using external tools (pngquant/oxipng) or Magick.NET advanced options.
-                image.Format = MagickFormat.Png;
-                image.Write(fullPath, MagickFormat.Png);
+                await using var fs = File.Create(fullPath);
+                inMs.Position = 0;
+                await inMs.CopyToAsync(fs);
             }
             else
             {
-                // For JPEG and others, set quality and write as JPEG where appropriate
-                image.Quality = 75; // adjust quality as needed
+                inMs.Position = 0;
+                using var image = new MagickImage(inMs);
+                var lower = dto.ContentType?.ToLowerInvariant() ?? string.Empty;
+                image.Strip();
 
-                if (lower.Contains("jpeg") || lower.Contains("jpg"))
+                var scale = Math.Min(1600d / image.Width, 1600d / image.Height);
+                if (scale < 1)
+                {
+                    image.Resize(
+                        (uint)Math.Round(image.Width * scale),
+                        (uint)Math.Round(image.Height * scale));
+                }
+
+                image.Quality = 60;
+                if (lower.Contains("png"))
+                {
+                    image.Quantize(new QuantizeSettings { Colors = 256 });
+                    image.Format = MagickFormat.Png;
+                    image.Settings.SetDefine(MagickFormat.Png, "compression-level", "9");
+                    image.Settings.SetDefine(MagickFormat.Png, "compression-filter", "5");
+                    image.Write(fullPath, MagickFormat.Png);
+                }
+                else if (lower.Contains("jpeg") || lower.Contains("jpg"))
                 {
                     image.Format = MagickFormat.Jpeg;
                     image.Write(fullPath, MagickFormat.Jpeg);
                 }
                 else
                 {
-                    // Fallback: write using original format
                     image.Write(fullPath);
                 }
             }

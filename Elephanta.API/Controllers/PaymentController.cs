@@ -1,6 +1,9 @@
 using Elephanta.Application.Features.Payments.DTOs;
 using Elephanta.Application.Features.Payments.Interfaces;
 using Elephanta.Application.Features.Orders.Interfaces;
+using Elephanta.API.Helpers;
+using Elephanta.Domain.Constants;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Elephanta.API.Controllers;
@@ -9,12 +12,14 @@ namespace Elephanta.API.Controllers;
 [Route("api/[controller]")]
 public sealed class PaymentController : ControllerBase
 {
-    private readonly IRazorPaymentService _razorPaymentService;
+    private readonly IPaymentService _paymentService;
     private readonly IOrderService _orderService;
 
-    public PaymentController(IRazorPaymentService razorPaymentService, IOrderService orderService)
+    public PaymentController(
+        IPaymentService paymentService,
+        IOrderService orderService)
     {
-        _razorPaymentService = razorPaymentService;
+        _paymentService = paymentService;
         _orderService = orderService;
     }
 
@@ -23,7 +28,7 @@ public sealed class PaymentController : ControllerBase
         [FromBody] VerifyPaymentSignatureRequest request,
         CancellationToken cancellationToken)
     {
-        var isValid = await _razorPaymentService.VerifyPaymentSignature(
+        var isValid = await _paymentService.VerifyPaymentSignature(
             request.OrderId,
             request.PaymentId,
             request.Signature);
@@ -44,5 +49,31 @@ public sealed class PaymentController : ControllerBase
         }
 
         return Ok(new VerifyPaymentSignatureResponse { IsValid = isValid });
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    [HttpPost("{id:guid}/refund")]
+    public async Task<IActionResult> RefundPayment(
+        Guid id,
+        [FromBody] RazorPaymentRefundRequest request,
+        CancellationToken cancellationToken)
+    {
+        var changedByUserId = ClaimsHelper.GetUserIdFromClaims(User);
+        var result = await _paymentService.RefundPaymentAsync(
+            id,
+            request.Amount,
+            changedByUserId,
+            cancellationToken);
+        return result.Outcome switch
+        {
+            PaymentRefundOutcome.Succeeded => Ok(result.Refund),
+            PaymentRefundOutcome.InvalidRequest => BadRequest(new { Message = result.Message }),
+            PaymentRefundOutcome.PaymentNotFound => NotFound(new { Message = result.Message }),
+            PaymentRefundOutcome.Conflict => Conflict(new { Message = result.Message }),
+            PaymentRefundOutcome.ProviderFailure => StatusCode(
+                StatusCodes.Status502BadGateway,
+                new { Message = result.Message }),
+            _ => StatusCode(StatusCodes.Status500InternalServerError)
+        };
     }
 }

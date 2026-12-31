@@ -15,6 +15,7 @@ using Elephanta.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using System.Globalization;
+using System.Text.Json;
 
 namespace Elephanta.Infrastructure.Services;
 
@@ -23,12 +24,13 @@ public class OrderService : IOrderService
     private readonly ICartService _cartService;
     private readonly IProductRepository _productRepository;
     private readonly IOrderRepository _orderRepository;
+    private readonly IReturnRequestRepository _returnRequestRepository;
     private readonly IOfferService _offerService;
     private readonly IShiprocketService _shiprocketService;
     private readonly IConfiguration _configuration;
     private readonly IOrderShipmentRepository _orderShipmentRepository;
     private readonly IPaymentRepository _paymentRepository;
-    private readonly IRazorPaymentService _razorPaymentService;
+    private readonly IPaymentService _paymentService;
     private readonly IWebsiteSettingRepository _websiteSettingRepository;
     private readonly ElephantaDbContext _db;
 
@@ -36,24 +38,26 @@ public class OrderService : IOrderService
         ICartService cartService,
         IProductRepository productRepository,
         IOrderRepository orderRepository,
+        IReturnRequestRepository returnRequestRepository,
         IOfferService offerService,
         IShiprocketService shiprocketService,
         IConfiguration configuration,
         IOrderShipmentRepository orderShipmentRepository,
         IPaymentRepository paymentRepository,
-        IRazorPaymentService razorPaymentService,
+        IPaymentService paymentService,
         IWebsiteSettingRepository websiteSettingRepository,
         ElephantaDbContext db)
     {
         _cartService = cartService;
         _productRepository = productRepository;
         _orderRepository = orderRepository;
+        _returnRequestRepository = returnRequestRepository;
         _offerService = offerService;
         _shiprocketService = shiprocketService;
         _configuration = configuration;
         _orderShipmentRepository = orderShipmentRepository;
         _paymentRepository = paymentRepository;
-        _razorPaymentService = razorPaymentService;
+        _paymentService = paymentService;
         _websiteSettingRepository = websiteSettingRepository;
         _db = db;
     }
@@ -69,6 +73,9 @@ public class OrderService : IOrderService
         var response = ToOrderDetailsResponse(order);
         response.OfferUsages = MapOfferUsages(
             await _orderRepository.GetOfferUsagesByOrderIdAsync(order.Id));
+        response.ReturnRequests = (await _returnRequestRepository.GetByOrderIdWithDetailsAsync(order.Id))
+            .Select(ToReturnRequestListResponse)
+            .ToList();
         return response;
     }
 
@@ -86,18 +93,27 @@ public class OrderService : IOrderService
             .Where(status => status != OrderStatus.Pending)
             .ToArray();
         var orders = await _orderRepository.GetByUserIdAsync(userId, customerStatuses, cancellationToken);
-        var responses = orders.Select(order => new MyOrderSummaryResponse
+        var activeReturnRequestStatuses = await _returnRequestRepository.GetLatestActiveReturnRequestStatusesAsync(
+            orders.Select(order => order.Id).ToArray(),
+            cancellationToken);
+        var responses = orders.Select(order =>
         {
-            Id = order.Id,
-            OrderNumber = order.OrderNumber,
-            Status = order.Status.ToString(),
-            Subtotal = order.Subtotal,
-            DiscountAmount = order.DiscountAmount,
-            TaxAmount = order.TaxAmount,
-            ShippingAmount = order.ShippingAmount,
-            TotalAmount = order.TotalAmount,
-            Currency = order.Currency,
-            CreatedAt = order.CreatedAt
+            var hasReturnRequest = activeReturnRequestStatuses.TryGetValue(order.Id, out var returnRequestStatus);
+            return new MyOrderSummaryResponse
+            {
+                Id = order.Id,
+                OrderNumber = order.OrderNumber,
+                Status = order.Status.ToString(),
+                HasReturnRequest = hasReturnRequest,
+                ReturnRequestStatus = hasReturnRequest ? returnRequestStatus.ToString() : null,
+                Subtotal = order.Subtotal,
+                DiscountAmount = order.DiscountAmount,
+                TaxAmount = order.TaxAmount,
+                ShippingAmount = order.ShippingAmount,
+                TotalAmount = order.TotalAmount,
+                Currency = order.Currency,
+                CreatedAt = order.CreatedAt
+            };
         }).ToList();
         return (true, responses);
     }
@@ -157,6 +173,745 @@ public class OrderService : IOrderService
             UsedAt = usage.UsedAt
         }).ToList();
         return response;
+    }
+
+    public async Task<PagedResult<ReturnRequestListResponse>> GetReturnRequestsAsync(
+        int pageNumber,
+        int pageSize,
+        ReturnRequestStatus? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _returnRequestRepository.GetAllAsync(
+            pageNumber,
+            pageSize,
+            status,
+            cancellationToken);
+
+        return new PagedResult<ReturnRequestListResponse>
+        {
+            Items = result.Items.Select(ToReturnRequestListResponse).ToList(),
+            TotalCount = result.TotalCount,
+            PageNumber = result.PageNumber,
+            PageSize = result.PageSize
+        };
+    }
+
+    public async Task<(AcceptReturnRequestResponse? Response, string? Error, bool IsNotFound, bool IsConflict)> AcceptReturnRequestAsync(
+        Guid returnRequestId,
+        Guid? changedByUserId,
+        CancellationToken cancellationToken = default)
+    {
+        var returnRequest = await _returnRequestRepository.GetByIdWithDetailsAsync(
+            returnRequestId,
+            cancellationToken);
+        if (returnRequest is null)
+        {
+            return (null, "Return request not found.", true, false);
+        }
+
+        if (returnRequest.Status != ReturnRequestStatus.Requested ||
+            !string.IsNullOrWhiteSpace(returnRequest.ShiprocketReturnOrderId))
+        {
+            return (null, "Only unprocessed return requests can be accepted.", false, true);
+        }
+
+        var order = returnRequest.Order;
+        if (order.Status != OrderStatus.Delivered)
+        {
+            return (null, "The order must be delivered before accepting a return.", false, true);
+        }
+
+        var pickupAddress = order.Addresses.FirstOrDefault(address => address.AddressType == "Shipping");
+        var orderShipment = await _orderShipmentRepository.GetByOrderIdAsync(order.Id);
+        if (pickupAddress is null || orderShipment is null)
+        {
+            return (null, "Customer pickup address or original shipment details are missing.", false, true);
+        }
+
+        var returnItems = returnRequest.Items
+            .Where(item => item.ItemStatus == ReturnRequestItemStatus.Pending)
+            .ToList();
+        if (returnItems.Count == 0 || returnItems.Count != returnRequest.Items.Count)
+        {
+            return (null, "All return items must be pending before accepting this request.", false, true);
+        }
+
+        if (returnItems.Any(item => item.OrderItem.Product?.IsNonReturnableItem == true))
+        {
+            return (null, "One or more requested products are marked as non-returnable.", false, true);
+        }
+
+        var returnAddressName = _configuration["Shiprocket:ReturnAddress:Name"];
+        var returnAddressLine1 = _configuration["Shiprocket:ReturnAddress:AddressLine1"];
+        var returnAddressLine2 = _configuration["Shiprocket:ReturnAddress:AddressLine2"];
+        var returnAddressCity = _configuration["Shiprocket:ReturnAddress:City"];
+        var returnAddressState = _configuration["Shiprocket:ReturnAddress:State"];
+        var returnAddressCountry = _configuration["Shiprocket:ReturnAddress:Country"];
+        var returnAddressEmail = _configuration["Shiprocket:ReturnAddress:Email"];
+        var returnAddressPhone = StringHelper.GetDigitsOnly(_configuration["Shiprocket:ReturnAddress:Phone"]);
+        var companyName = _configuration["Shiprocket:CompanyName"];
+        var returnAddressPincodeSetting = _configuration["Shiprocket:ReturnAddress:Pincode"]
+            ?? _configuration["Shiprocket:PickupPostcode"];
+
+        if (string.IsNullOrWhiteSpace(returnAddressName) ||
+            string.IsNullOrWhiteSpace(companyName) ||
+            string.IsNullOrWhiteSpace(returnAddressLine1) ||
+            string.IsNullOrWhiteSpace(returnAddressCity) ||
+            string.IsNullOrWhiteSpace(returnAddressState) ||
+            string.IsNullOrWhiteSpace(returnAddressCountry) ||
+            string.IsNullOrWhiteSpace(returnAddressEmail) ||
+            string.IsNullOrWhiteSpace(returnAddressPhone) ||
+            !long.TryParse(returnAddressPhone, NumberStyles.Integer, CultureInfo.InvariantCulture, out var shippingPhone) ||
+            shippingPhone <= 0 ||
+            !int.TryParse(returnAddressPincodeSetting, NumberStyles.Integer, CultureInfo.InvariantCulture, out var returnPincode) ||
+            returnPincode <= 0)
+        {
+            return (null, "Shiprocket channel and return-address settings must be configured before accepting returns.", false, true);
+        }
+
+        var pickupEmail = order.GuestEmail ?? order.User?.Email;
+        var pickupPhone = StringHelper.GetDigitsOnly(pickupAddress.PhoneNumber);
+        if (string.IsNullOrWhiteSpace(pickupAddress.RecipientName) ||
+            string.IsNullOrWhiteSpace(pickupAddress.AddressLine1) ||
+            string.IsNullOrWhiteSpace(pickupAddress.City) ||
+            string.IsNullOrWhiteSpace(pickupAddress.State) ||
+            string.IsNullOrWhiteSpace(pickupAddress.Country) ||
+            string.IsNullOrWhiteSpace(pickupEmail) ||
+            string.IsNullOrWhiteSpace(pickupPhone) ||
+            !int.TryParse(pickupAddress.PostalCode, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pickupPincode) ||
+            pickupPincode <= 0)
+        {
+            return (null, "The customer pickup address is incomplete.", false, true);
+        }
+
+        var totalRefundAmount = returnItems.Sum(item => item.RefundAmount);
+        var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
+        var courierCompany = await _shiprocketService.CheckCourierServiceabilityAsync(
+            token,
+            new CourierServiceabilityRequest
+            {
+                PickupPostcode = pickupPincode,
+                DeliveryPostcode = returnPincode,
+                Cod = false,
+                Weight = orderShipment.WeightKg.ToString(CultureInfo.InvariantCulture),
+                Length = (int)Math.Ceiling(orderShipment.LengthCm),
+                Breadth = (int)Math.Ceiling(orderShipment.BreadthCm),
+                Height = (int)Math.Ceiling(orderShipment.HeightCm),
+                DeclaredValue = (int)Math.Ceiling(totalRefundAmount),
+                IsReturn = 1
+            },
+            cancellationToken);
+
+        if (courierCompany is null)
+        {
+            return (null, "No return courier is available for the pickup and return postcodes.", false, true);
+        }
+
+        var request = new CreateReturnOrderRequest
+        {
+            OrderId = returnRequest.ReturnNumber,
+            OrderDate = order.CreatedAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ReturnReason = string.Join("; ", returnItems.Select(item => $"{item.OrderItem.ProductName}: {item.Reason}")),
+            PickupCustomerName = pickupAddress.RecipientName,
+            CompanyName = companyName,
+            PickupAddress = pickupAddress.AddressLine1,
+            PickupAddress2 = pickupAddress.AddressLine2,
+            PickupCity = pickupAddress.City,
+            PickupState = pickupAddress.State,
+            PickupCountry = pickupAddress.Country,
+            PickupPincode = pickupPincode,
+            PickupEmail = pickupEmail,
+            PickupPhone = pickupPhone,
+            ShippingCustomerName = returnAddressName,
+            ShippingAddress = returnAddressLine1,
+            ShippingAddress2 = returnAddressLine2,
+            ShippingCity = returnAddressCity,
+            ShippingCountry = returnAddressCountry,
+            ShippingPincode = returnPincode,
+            ShippingState = returnAddressState,
+            ShippingEmail = returnAddressEmail,
+            ShippingPhone = shippingPhone,
+            OrderItems = returnItems.Select(item => new CreateReturnOrderItemRequest
+            {
+                Sku = item.OrderItem.ProductSku,
+                Name = item.OrderItem.ProductName,
+                Units = item.Quantity,
+                SellingPrice = item.Quantity > 0 ? item.RefundAmount / item.Quantity : 0m,
+                Discount = 0m,
+                QcEnable = true
+            }).ToList(),
+            PaymentMethod = "PREPAID",
+            TotalDiscount = "0",
+            SubTotal = totalRefundAmount,
+            Length = orderShipment.LengthCm,
+            Breadth = orderShipment.BreadthCm,
+            Height = orderShipment.HeightCm,
+            Weight = orderShipment.WeightKg
+        };
+
+        var shiprocketResponse = await _shiprocketService.CreateReturnOrderAsync(token, request, cancellationToken);
+        var shiprocketOrderId = shiprocketResponse.OrderId
+            ?? throw new InvalidOperationException("Shiprocket return order response did not include an order ID.");
+
+        var previousStatus = returnRequest.Status;
+        returnRequest.ShiprocketReturnOrderId = shiprocketOrderId.ToString(CultureInfo.InvariantCulture);
+        returnRequest.ShiprocketReverseAwb = shiprocketResponse.AwbCode;
+        returnRequest.TotalRefundAmount = totalRefundAmount;
+        returnRequest.Status = ReturnRequestStatus.Approved;
+        returnRequest.ReturnShipments.Add(new ReturnShipment
+        {
+            Id = Guid.NewGuid(),
+            ReturnRequestId = returnRequest.Id,
+            ShiprocketOrderId = shiprocketOrderId,
+            ShipmentId = shiprocketResponse.ShipmentId,
+            AwbCode = shiprocketResponse.AwbCode,
+            CourierCompanyId = courierCompany.CourierCompanyId,
+            CourierName = courierCompany.CourierName,
+            WeightKg = orderShipment.WeightKg,
+            LengthCm = orderShipment.LengthCm,
+            BreadthCm = orderShipment.BreadthCm,
+            HeightCm = orderShipment.HeightCm,
+            ShipmentStatus = ShiprocketShipmentStatus.PickupQueued,
+            Note = shiprocketResponse.Status
+        });
+        returnRequest.StatusHistories.Add(new ReturnStatusHistory
+        {
+            Id = Guid.NewGuid(),
+            ReturnRequestId = returnRequest.Id,
+            PreviousStatus = previousStatus.ToString(),
+            NewStatus = returnRequest.Status.ToString(),
+            Note = "Return request accepted and reverse shipment created.",
+            ChangedByUserId = changedByUserId
+        });
+        foreach (var item in returnItems)
+        {
+            item.ItemStatus = ReturnRequestItemStatus.Approved;
+        }
+
+        await _returnRequestRepository.UpdateAsync(returnRequest, cancellationToken);
+
+        return (new AcceptReturnRequestResponse
+        {
+            ReturnRequestId = returnRequest.Id,
+            ReturnNumber = returnRequest.ReturnNumber,
+            ShiprocketOrderId = shiprocketOrderId,
+            ShiprocketShipmentId = shiprocketResponse.ShipmentId,
+            AwbCode = shiprocketResponse.AwbCode,
+            CourierCompanyId = courierCompany.CourierCompanyId,
+            CourierName = courierCompany.CourierName,
+            Status = shiprocketResponse.Status
+        }, null, false, false);
+    }
+
+    public async Task<(RejectReturnRequestResponse? Response, string? Error, bool IsNotFound, bool IsConflict)> RejectReturnRequestAsync(
+        Guid returnRequestId,
+        RejectReturnRequest request,
+        Guid? changedByUserId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var reason = request.Reason?.Trim();
+        if (reason?.Length > 1000)
+        {
+            return (null, "Rejection reason must not exceed 1000 characters.", false, false);
+        }
+
+        var returnRequest = await _returnRequestRepository.GetByIdWithDetailsAsync(
+            returnRequestId,
+            cancellationToken);
+        if (returnRequest is null)
+        {
+            return (null, "Return request not found.", true, false);
+        }
+
+        if (returnRequest.Status != ReturnRequestStatus.Requested ||
+            !string.IsNullOrWhiteSpace(returnRequest.ShiprocketReturnOrderId) ||
+            returnRequest.Items.Count == 0 ||
+            returnRequest.Items.Any(item => item.ItemStatus != ReturnRequestItemStatus.Pending))
+        {
+            return (null, "Only unprocessed return requests with pending items can be rejected.", false, true);
+        }
+
+        var previousStatus = returnRequest.Status;
+        var rejectionReason = string.IsNullOrWhiteSpace(reason) ? "Rejected by admin." : reason;
+        returnRequest.Status = ReturnRequestStatus.Rejected;
+        returnRequest.AdminNotes = rejectionReason;
+        returnRequest.StatusHistories.Add(new ReturnStatusHistory
+        {
+            Id = Guid.NewGuid(),
+            ReturnRequestId = returnRequest.Id,
+            PreviousStatus = previousStatus.ToString(),
+            NewStatus = returnRequest.Status.ToString(),
+            Note = rejectionReason,
+            ChangedByUserId = changedByUserId
+        });
+        foreach (var item in returnRequest.Items)
+        {
+            item.ItemStatus = ReturnRequestItemStatus.Rejected;
+            item.RejectionOrQcReason = rejectionReason;
+        }
+
+        await _returnRequestRepository.UpdateAsync(returnRequest, cancellationToken);
+
+        return (new RejectReturnRequestResponse
+        {
+            Id = returnRequest.Id,
+            ReturnNumber = returnRequest.ReturnNumber,
+            Status = returnRequest.Status.ToString(),
+            Reason = rejectionReason
+        }, null, false, false);
+    }
+
+    public async Task<(ShiprocketOrderCreatedResponse? Response, string? Error, bool IsNotFound, bool IsConflict)> CreateShiprocketOrderAsync(
+        Guid orderId,
+        Guid? userId,
+        CancellationToken cancellationToken = default)
+    {
+        var order = await _orderRepository.GetByIdWithDetailsAsync(orderId);
+        if (order is null)
+        {
+            return (null, "Order not found", true, false);
+        }
+
+        var orderShipment = await _orderShipmentRepository.GetByOrderIdAsync(orderId);
+        if (orderShipment is null)
+        {
+            return (null, "Order shipment not found", true, false);
+        }
+
+        var billingAddress = order.Addresses.FirstOrDefault(address => address.AddressType == "Billing")
+            ?? order.Addresses.FirstOrDefault(address => address.AddressType == "Shipping");
+        var shippingAddress = order.Addresses.FirstOrDefault(address => address.AddressType == "Shipping");
+        var payment = order.Payments.FirstOrDefault();
+        if (billingAddress is null || shippingAddress is null || payment is null || string.IsNullOrWhiteSpace(payment.Provider))
+        {
+            return (null, "Order is missing billing/shipping address or payment method data", false, true);
+        }
+
+        var request = new CreateCustomOrderRequest
+        {
+            OrderId = order.OrderNumber,
+            OrderDate = order.CreatedAt.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+            PickupLocation = _configuration["Shiprocket:PickupLocation"] ?? orderShipment.PickupLocation ?? string.Empty,
+            CompanyName = _configuration["Shiprocket:CompanyName"] ?? string.Empty,
+            BillingCustomerName = billingAddress.RecipientName,
+            BillingAddress = billingAddress.AddressLine1,
+            BillingAddress2 = billingAddress.AddressLine2,
+            BillingCity = billingAddress.City,
+            BillingPincode = int.TryParse(billingAddress.PostalCode, out var billingPincode) ? billingPincode : null,
+            BillingState = billingAddress.State ?? string.Empty,
+            BillingCountry = billingAddress.Country,
+            BillingEmail = order.GuestEmail ?? order.User?.Email ?? string.Empty,
+            BillingPhone = long.TryParse(billingAddress.PhoneNumber, out var billingPhone) ? billingPhone : null,
+            ShippingIsBilling = billingAddress.Id == shippingAddress.Id,
+            ShippingCustomerName = shippingAddress.RecipientName,
+            ShippingAddress = shippingAddress.AddressLine1,
+            ShippingAddress2 = shippingAddress.AddressLine2,
+            ShippingCity = shippingAddress.City,
+            ShippingPincode = int.TryParse(shippingAddress.PostalCode, out var shippingPincode) ? shippingPincode : null,
+            ShippingCountry = shippingAddress.Country,
+            ShippingState = shippingAddress.State,
+            ShippingPhone = long.TryParse(shippingAddress.PhoneNumber, out var shippingPhone) ? shippingPhone : null,
+            OrderItems = order.Items.Select(item => new CreateCustomOrderItemRequest
+            {
+                Name = item.ProductName,
+                Sku = item.ProductSku,
+                Units = item.Quantity,
+                SellingPrice = (int)Math.Round(item.UnitPrice, MidpointRounding.AwayFromZero),
+                Discount = (int)Math.Round(item.DiscountAmount, MidpointRounding.AwayFromZero)
+            }).ToList(),
+            PaymentMethod = payment.PaymentMethod.ToString(),
+            ShippingCharges = (int)Math.Round(order.ShippingAmount, MidpointRounding.AwayFromZero),
+            TotalDiscount = (int)Math.Round(order.DiscountAmount, MidpointRounding.AwayFromZero),
+            SubTotal = (int)Math.Round(order.Subtotal, MidpointRounding.AwayFromZero),
+            Length = orderShipment.LengthCm,
+            Breadth = orderShipment.BreadthCm,
+            Height = orderShipment.HeightCm,
+            Weight = orderShipment.WeightKg
+        };
+
+        var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
+        var response = await _shiprocketService.CreateCustomOrderAsync(
+            userId,
+            token,
+            request,
+            cancellationToken);
+
+        return (new ShiprocketOrderCreatedResponse
+        {
+            OrderId = order.Id,
+            OrderNumber = order.OrderNumber,
+            ShipmentId = response.ShipmentId
+        }, null, false, false);
+    }
+
+    public async Task<(long? ShipmentId, string? Error, bool IsNotFound, bool IsConflict)> ReadyToShipAsync(
+        Guid orderId,
+        Guid? userId,
+        CancellationToken cancellationToken = default)
+    {
+        var orderShipment = await _orderShipmentRepository.GetByOrderIdAsync(orderId);
+        if (orderShipment is null)
+        {
+            return (null, "Order shipment not found", true, false);
+        }
+
+        if (orderShipment.ShipmentId is null)
+        {
+            return (null, "Shiprocket shipment has not been created for this order", false, true);
+        }
+
+        var shipmentId = orderShipment.ShipmentId.Value;
+        var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(orderShipment.AwbCode))
+        {
+            var awbRequest = new GenerateAwbRequest
+            {
+                ShipmentId = shipmentId,
+                CourierId = orderShipment.CourierCompanyId
+            };
+
+            await _shiprocketService.GenerateAwbForShipmentAsync(
+                token,
+                awbRequest,
+                cancellationToken);
+
+            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+        }
+
+        var pickupRequest = new RequestShipmentPickupRequest
+        {
+            ShipmentIds = [shipmentId]
+        };
+        await _shiprocketService.RequestShipmentPickupAsync(
+            userId,
+            token,
+            pickupRequest,
+            cancellationToken);
+
+        return (shipmentId, null, false, false);
+    }
+
+    public async Task<(OrderTrackingResponse? Response, string? Error, bool IsBadRequest)> GetByOrderNumberAsync(
+        string orderNumber,
+        string? phoneNumber,
+        string? email,
+        CancellationToken cancellationToken = default)
+    {
+        orderNumber = orderNumber.Trim();
+        if (!orderNumber.StartsWith("ORD-", StringComparison.OrdinalIgnoreCase))
+        {
+            orderNumber = $"ORD-{orderNumber}";
+        }
+
+        var hasPhoneNumber = !string.IsNullOrWhiteSpace(phoneNumber);
+        var hasEmail = !string.IsNullOrWhiteSpace(email);
+        if (hasPhoneNumber == hasEmail)
+        {
+            return (null, "Provide either a phone number or email address, but not both.", true);
+        }
+
+        var normalizedPhoneNumber = hasPhoneNumber ? StringHelper.GetDigitsOnly(phoneNumber) : null;
+        if (hasPhoneNumber && string.IsNullOrEmpty(normalizedPhoneNumber))
+        {
+            return (null, "Phone number must contain digits.", true);
+        }
+
+        var orderShipment = await _orderShipmentRepository.GetByOrderNumberAsync(orderNumber);
+        if (orderShipment is null)
+        {
+            return (null, "Order shipment not found", false);
+        }
+
+        var order = orderShipment.Order;
+        var orderItems = order.Items.Select(item => new OrderItemDetailsResponse
+        {
+            OrderItemId = item.Id,
+            ProductId = item.ProductId,
+            ProductName = item.ProductName,
+            ProductSku = item.ProductSku,
+            Quantity = item.Quantity,
+            UnitPrice = item.UnitPrice,
+            DiscountAmount = item.DiscountAmount,
+            LineTotal = item.LineTotal
+        }).ToList();
+        var customerAddress = order.Addresses.FirstOrDefault(address => address.AddressType == "Shipping")
+            ?? order.Addresses.FirstOrDefault(address => address.AddressType == "Billing");
+        var paymentMethod = order.Payments
+            .OrderByDescending(payment => payment.PaidAt)
+            .FirstOrDefault()?.PaymentMethod.ToString();
+        var customerName = customerAddress?.RecipientName;
+        if (string.IsNullOrWhiteSpace(customerName) && order.User is not null)
+        {
+            customerName = string.Join(" ", new[]
+            {
+                order.User.FirstName,
+                order.User.MiddleName,
+                order.User.LastName
+            }.Where(name => !string.IsNullOrWhiteSpace(name)));
+        }
+
+        var customerEmail = order.GuestEmail ?? order.User?.Email;
+        var customerPhoneNumber = order.GuestPhoneNumber ?? order.User?.PhoneNumber ?? customerAddress?.PhoneNumber;
+        var customerMatches = hasEmail
+            ? new[] { order.GuestEmail, order.User?.Email }.Any(orderEmail =>
+                string.Equals(orderEmail?.Trim(), email!.Trim(), StringComparison.OrdinalIgnoreCase))
+            : new[] { order.GuestPhoneNumber, order.User?.PhoneNumber }
+                .Concat(order.Addresses.Select(address => address.PhoneNumber))
+                .Any(orderPhoneNumber => StringHelper.GetDigitsOnly(orderPhoneNumber) == normalizedPhoneNumber);
+
+        if (!customerMatches)
+        {
+            return (null, "Order shipment not found", false);
+        }
+
+        var returnRequestStatus = await _returnRequestRepository.GetLatestStatusByOrderIdAsync(
+            order.Id,
+            cancellationToken);
+
+        var statusHistory = order.StatusHistory.OrderBy(history => history.CreatedAt).ToList();
+        var cancellation = statusHistory.LastOrDefault(history =>
+            string.Equals(history.NewStatus, OrderStatus.Cancelled.ToString(), StringComparison.OrdinalIgnoreCase));
+
+        if (order.Status == OrderStatus.Cancelled || cancellation is not null)
+        {
+            return (new OrderTrackingResponse
+            {
+                OrderNumber = order.OrderNumber,
+                OrderCreatedAt = order.CreatedAt,
+                PaymentMethod = paymentMethod,
+                CustomerName = customerName,
+                CustomerEmail = customerEmail,
+                CustomerPhoneNumber = customerPhoneNumber,
+                OrderStatus = OrderStatus.Cancelled.ToString(),
+                ReturnRequestStatus = returnRequestStatus?.ToString(),
+                ShipmentStatus = ShiprocketShipmentStatus.Cancelled.ToString(),
+                Items = orderItems,
+                TrackingHistory =
+                [
+                    new OrderTrackingHistoryItem
+                    {
+                        Title = "Order cancelled",
+                        Description = "Your order has been cancelled.",
+                        Timestamp = cancellation is null ? "Upcoming" : DateTimeConverter.FormatTimestampInIst(cancellation.CreatedAt),
+                        Completed = true
+                    }
+                ]
+            }, null, false);
+        }
+
+        var trackingData = orderShipment.ShipmentId is null
+            ? null
+            : (await _shiprocketService.GetTrackingThroughShipmentIdAsync(
+                await _shiprocketService.GenerateTokenAsync(cancellationToken),
+                orderShipment.ShipmentId.Value,
+                cancellationToken)).TrackingData;
+
+        var shipmentTrack = trackingData?.ShipmentTrack?.FirstOrDefault();
+        var activities = trackingData?.ShipmentTrackActivities ?? [];
+        var milestones = new[]
+        {
+            (Status: OrderStatus.Confirmed, Title: "Order confirmed", Description: "We received your order and started preparing it."),
+            (Status: OrderStatus.ReadyToShip, Title: "Packed with care", Description: "Your jewellery is packed and ready to ship."),
+            (Status: OrderStatus.Shipped, Title: "In transit", Description: "Your parcel has left the dispatch centre."),
+            (Status: OrderStatus.OutForDelivery, Title: "Out for delivery", Description: "The courier will bring your order to you."),
+            (Status: OrderStatus.Delivered, Title: "Delivered", Description: "Your order has arrived safely.")
+        };
+        var completedThroughIndex = Array.FindIndex(milestones, milestone => milestone.Status == order.Status);
+        for (var index = 0; index < milestones.Length; index++)
+        {
+            if (statusHistory.Any(history =>
+                    string.Equals(history.NewStatus, milestones[index].Status.ToString(), StringComparison.OrdinalIgnoreCase)))
+            {
+                completedThroughIndex = Math.Max(completedThroughIndex, index);
+            }
+        }
+
+        return (new OrderTrackingResponse
+        {
+            OrderNumber = order.OrderNumber,
+            OrderCreatedAt = order.CreatedAt,
+            PaymentMethod = paymentMethod,
+            CustomerName = customerName,
+            CustomerEmail = customerEmail,
+            CustomerPhoneNumber = customerPhoneNumber,
+            OrderStatus = order.Status.ToString(),
+            ReturnRequestStatus = returnRequestStatus?.ToString(),
+            ShipmentStatus = shipmentTrack?.CurrentStatus ?? orderShipment.ShipmentStatus.ToString(),
+            EstimatedDelivery = trackingData?.Etd
+                ?? shipmentTrack?.EstimatedDeliveryDate
+                ?? orderShipment.EstimatedDeliveryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            Carrier = shipmentTrack?.CourierName ?? orderShipment.CourierName,
+            LastUpdateLocation = activities.FirstOrDefault()?.Location,
+            Items = orderItems,
+            TrackingHistory = milestones
+                .Select((milestone, index) =>
+                {
+                    var statusEntry = statusHistory.LastOrDefault(history =>
+                        string.Equals(history.NewStatus, milestone.Status.ToString(), StringComparison.OrdinalIgnoreCase));
+                    var completed = index <= completedThroughIndex;
+
+                    return new OrderTrackingHistoryItem
+                    {
+                        Title = milestone.Title,
+                        Description = milestone.Description,
+                        Timestamp = statusEntry is not null
+                            ? DateTimeConverter.FormatTimestampInIst(statusEntry.CreatedAt)
+                            : completed ? "--" : "Upcoming",
+                        Completed = completed
+                    };
+                })
+                .ToList()
+        }, null, false);
+    }
+
+    public async Task<(ReturnRequest? ReturnRequest, string? Error, bool IsConflict)> CreateReturnRequestAsync(
+        Guid orderId,
+        Guid? userId,
+        CreateReturnRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.Items is null || request.Items.Count == 0)
+        {
+            return (null, "At least one order item is required.", false);
+        }
+
+        if (request.Items.Any(item => item.OrderItemId == Guid.Empty || item.Quantity <= 0 ||
+                                      string.IsNullOrWhiteSpace(item.Reason) ||
+                                      // item.Reason.Length > 500 ||
+                                      string.IsNullOrWhiteSpace(item.CustomerComments) ||
+                                      // (item.CustomerComments?.Length ?? 0) > 2000 ||
+                                      item.ProofMediaIds is null ||
+                                      item.ProofMediaIds.Any(mediaId => mediaId == Guid.Empty) ||
+                                      item.ProofMediaIds.Distinct().Count() != item.ProofMediaIds.Count))
+        {
+            return (null, "Each return item must have a valid ID, positive quantity, reason, and valid proof media IDs.", false);
+        }
+
+        if (request.Items.Select(item => item.OrderItemId).Distinct().Count() != request.Items.Count)
+        {
+            return (null, "An order item can only appear once in a return request.", false);
+        }
+
+        var order = await _returnRequestRepository.GetOrderForReturnAsync(
+            orderId,
+            userId,
+            request.GuestEmail,
+            request.GuestPhoneNumber,
+            cancellationToken);
+        if (order is null)
+        {
+            return (null, null, false);
+        }
+
+        if (order.Status != OrderStatus.Delivered)
+        {
+            return (null, "Return requests can only be submitted for delivered orders.", true);
+        }
+
+        var deliveredAt = order.OrderShipments
+            .Where(shipment => shipment.DeliveredAt.HasValue)
+            .Select(shipment => shipment.DeliveredAt!.Value)
+            .DefaultIfEmpty()
+            .Max();
+        var now = DateTimeOffset.UtcNow;
+        if (deliveredAt == default || deliveredAt > now || now - deliveredAt > TimeSpan.FromHours(48))
+        {
+            return (null, "Return requests must be submitted within 48 hours of delivery.", true);
+        }
+
+        var payment = order.Payments.OrderByDescending(existingPayment => existingPayment.PaidAt).FirstOrDefault();
+        if (payment is null)
+        {
+            return (null, "The order payment method could not be determined.", true);
+        }
+
+        var isCod = payment.PaymentMethod == PaymentMethod.COD;
+        if (isCod && string.IsNullOrWhiteSpace(request.CustomerUpiId))
+        {
+            return (null, "A UPI ID is required for COD order refunds.", false);
+        }
+
+        if (isCod && request.CustomerUpiId!.Length > 200)
+        {
+            return (null, "Customer UPI ID must not exceed 200 characters.", false);
+        }
+
+        var requestedItems = request.Items.ToDictionary(item => item.OrderItemId);
+        var orderItems = order.Items
+            .Where(item => requestedItems.ContainsKey(item.Id))
+            .ToDictionary(item => item.Id);
+
+        if (orderItems.Count != requestedItems.Count)
+        {
+            return (null, "One or more requested items do not belong to this order.", false);
+        }
+
+        if (request.Items.Any(item => orderItems[item.OrderItemId].Product?.IsNonReturnableItem == true))
+        {
+            return (null, "One or more requested items are marked as non-returnable.", false);
+        }
+
+        var proofMediaIds = request.Items.SelectMany(item => item.ProofMediaIds).ToArray();
+        if (!await _returnRequestRepository.AreProofMediaIdsValidAsync(proofMediaIds, cancellationToken))
+        {
+            return (null, "One or more proof media IDs do not exist or are not image/video files.", false);
+        }
+
+        var itemGrossTotal = order.Items.Sum(item => Math.Max(0m, item.LineTotal - item.DiscountAmount));
+        var returnRequest = new ReturnRequest
+        {
+            Id = Guid.NewGuid(),
+            ReturnNumber = $"RET-{DateTime.UtcNow:yyyy}-{Guid.NewGuid():N}",
+            OrderId = order.Id,
+            Status = ReturnRequestStatus.Requested,
+            TotalRefundAmount = 0m,
+            RefundMethod = isCod ? RefundMethod.BankUPI : RefundMethod.RazorpayOriginal,
+            CustomerUpiId = isCod ? request.CustomerUpiId!.Trim() : null,
+            StatusHistories =
+            [
+                new ReturnStatusHistory
+                {
+                    Id = Guid.NewGuid(),
+                    PreviousStatus = null,
+                    NewStatus = ReturnRequestStatus.Requested.ToString(),
+                    Note = "Return request submitted.",
+                    ChangedByUserId = userId
+                }
+            ],
+            Items = request.Items.Select(item =>
+            {
+                var orderItem = orderItems[item.OrderItemId];
+                var itemGross = Math.Max(0m, orderItem.LineTotal - orderItem.DiscountAmount);
+                var allocatedOrderDiscount = itemGrossTotal > 0m
+                    ? order.DiscountAmount * itemGross / itemGrossTotal
+                    : 0m;
+                var paidItemTotal = Math.Max(0m, itemGross - allocatedOrderDiscount);
+                var unitPaidPrice = orderItem.Quantity > 0 ? paidItemTotal / orderItem.Quantity : 0m;
+
+                return new ReturnRequestItem
+                {
+                    Id = Guid.NewGuid(),
+                    OrderItemId = orderItem.Id,
+                    Quantity = item.Quantity,
+                    Reason = item.Reason.Trim(),
+                    CustomerComments = item.CustomerComments?.Trim(),
+                    ProofMediaIds = JsonSerializer.Serialize(item.ProofMediaIds),
+                    ItemStatus = ReturnRequestItemStatus.Pending,
+                    RefundAmount = decimal.Round(unitPaidPrice * item.Quantity, 4)
+                };
+            }).ToList()
+        };
+
+        if (!await _returnRequestRepository.TryAddAsync(returnRequest, cancellationToken))
+        {
+            return (null, "One or more items are non-returnable or requested quantities exceed the quantities available to return.", true);
+        }
+
+        return (returnRequest, null, false);
     }
 
     public async Task<PlaceOrderResponse> PlaceOrderAsync(
@@ -387,7 +1142,7 @@ public class OrderService : IOrderService
         var savedOrder = await _orderRepository.AddAsync(order);
         
         var razorPaymentOrder = !isCod
-            ? await _razorPaymentService.CreateOrderAsync(
+            ? await _paymentService.CreateOrderAsync(
                 savedOrder.TotalAmount,
                 savedOrder.Currency ?? "INR",
                 $"ELP-{savedOrder.OrderNumber}",
@@ -660,6 +1415,7 @@ public class OrderService : IOrderService
             CreatedAt = order.CreatedAt,
             Items = order.Items.Select(item => new OrderItemDetailsResponse
             {
+                OrderItemId = item.Id,
                 ProductId = item.ProductId,
                 ProductName = item.ProductName,
                 ProductSku = item.ProductSku,
@@ -697,6 +1453,42 @@ public class OrderService : IOrderService
                     Note = history.Note,
                     CreatedAt = history.CreatedAt
                 }).ToList()
+        };
+    }
+
+    private static ReturnRequestListResponse ToReturnRequestListResponse(ReturnRequest returnRequest)
+    {
+        return new ReturnRequestListResponse
+        {
+            Id = returnRequest.Id,
+            ReturnNumber = returnRequest.ReturnNumber,
+            OrderId = returnRequest.OrderId,
+            OrderNumber = returnRequest.Order.OrderNumber,
+            CustomerEmail = returnRequest.Order.GuestEmail ?? returnRequest.Order.User?.Email,
+            CustomerPhoneNumber = returnRequest.Order.GuestPhoneNumber ?? returnRequest.Order.User?.PhoneNumber,
+            Status = returnRequest.Status.ToString(),
+            TotalRefundAmount = returnRequest.TotalRefundAmount,
+            RefundMethod = returnRequest.RefundMethod.ToString(),
+            CustomerUpiId = returnRequest.CustomerUpiId,
+            ShiprocketReturnOrderId = returnRequest.ShiprocketReturnOrderId,
+            ShiprocketReverseAwb = returnRequest.ShiprocketReverseAwb,
+            RazorpayRefundId = returnRequest.RazorpayRefundId,
+            AdminNotes = returnRequest.AdminNotes,
+            CreatedAt = returnRequest.CreatedAt,
+            Items = returnRequest.Items.Select(item => new ReturnRequestListItemResponse
+            {
+                Id = item.Id,
+                OrderItemId = item.OrderItemId,
+                ProductName = item.OrderItem.ProductName,
+                ProductSku = item.OrderItem.ProductSku,
+                Quantity = item.Quantity,
+                Reason = item.Reason,
+                CustomerComments = item.CustomerComments,
+                ProofMediaIds = item.ProofMediaIds,
+                ItemStatus = item.ItemStatus.ToString(),
+                RefundAmount = item.RefundAmount,
+                RejectionOrQcReason = item.RejectionOrQcReason
+            }).ToList()
         };
     }
 
@@ -789,6 +1581,7 @@ public class OrderService : IOrderService
     {
         return new OrderItemDetailsResponse
         {
+            OrderItemId = item.Id,
             ProductId = item.ProductId,
             ProductName = item.ProductName,
             ProductSku = item.ProductSku,

@@ -28,4 +28,8 @@ public class ReturnRequest : BaseEntity
     public string? AdminNotes { get; set; }
 
     public ICollection<ReturnRequestItem> Items { get; set; } = new List<ReturnRequestItem>();
+
+    public ICollection<ReturnShipment> ReturnShipments { get; set; } = new List<ReturnShipment>();
+
+    public ICollection<ReturnStatusHistory> StatusHistories { get; set; } = new List<ReturnStatusHistory>();
 }

@@ -38,6 +38,8 @@ public class Product : BaseEntity
 
     public bool IsFeatured { get; set; } = false;
 
+    public bool IsNonReturnableItem { get; set; }
+
     public bool UseCommonFaqs { get; set; } = false;
 
     // Category

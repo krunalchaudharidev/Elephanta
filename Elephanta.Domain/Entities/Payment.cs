@@ -28,4 +28,6 @@ public class Payment : BaseEntity
     public DateTime? PaidAt { get; set; }
 
     public string? FailureReason { get; set; }
+
+    public ICollection<PaymentRefund> Refunds { get; set; } = new List<PaymentRefund>();
 }

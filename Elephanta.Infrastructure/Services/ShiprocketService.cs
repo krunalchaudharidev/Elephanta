@@ -297,6 +297,52 @@ public class ShiprocketService : IShiprocketService
         return createOrderResponse;
     }
 
+    public async Task<CreateReturnOrderResponse> CreateReturnOrderAsync(
+        string token,
+        CreateReturnOrderRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureReturnOrderOperationEnabled();
+        ArgumentException.ThrowIfNullOrWhiteSpace(token);
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.OrderId, nameof(request.OrderId));
+
+        if (request.PickupPincode <= 0 || request.ShippingPincode <= 0 ||
+            request.OrderItems is null || request.OrderItems.Count == 0 || request.Length <= 0 || request.Breadth <= 0 ||
+            request.Height <= 0 || request.Weight <= 0)
+        {
+            throw new ArgumentException("Valid address, item, and package details are required.", nameof(request));
+        }
+
+        var baseUrl = _configuration["Shiprocket:BaseUrl"];
+        if (string.IsNullOrWhiteSpace(baseUrl))
+        {
+            throw new InvalidOperationException("Shiprocket base URL is not configured.");
+        }
+
+        var endpoint = new Uri($"{baseUrl.TrimEnd('/')}/orders/create/return");
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint)
+        {
+            Content = JsonContent.Create(request, options: ShiprocketJsonOptions)
+        };
+        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        using var response = await HttpClient.SendAsync(httpRequest, cancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        var result = await response.Content.ReadFromJsonAsync<CreateReturnOrderResponse>(
+            cancellationToken: cancellationToken);
+        var createReturnOrderResponse = result
+            ?? throw new InvalidOperationException("Shiprocket returned an empty return-order response.");
+
+        if (createReturnOrderResponse.OrderId is null || createReturnOrderResponse.ShipmentId is null)
+        {
+            throw new InvalidOperationException("Shiprocket return-order response did not include order and shipment IDs.");
+        }
+
+        return createReturnOrderResponse;
+    }
+
     // UpdateCustomOrderAsync method not in use
     public async Task<UpdateCustomOrderResponse> UpdateCustomOrderAsync(
         string token,
@@ -841,5 +887,23 @@ public class ShiprocketService : IShiprocketService
             throw new InvalidOperationException(
                 "This Shiprocket operation is disabled. Set Shiprocket:IsProduction to true only for live production.");
         }
+    }
+
+    private void EnsureReturnOrderOperationEnabled()
+    {
+        if (bool.TryParse(_configuration["Shiprocket:IsProduction"], out var isProduction) && isProduction)
+        {
+            return;
+        }
+
+        var baseUrl = _configuration["Shiprocket:BaseUrl"];
+        if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) &&
+            string.Equals(uri.Host, "api-sandbox.shiprocket.in", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        throw new InvalidOperationException(
+            "Shiprocket return-order creation is disabled. Configure the sandbox URL or enable live production explicitly.");
     }
 }

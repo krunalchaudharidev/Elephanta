@@ -62,6 +62,10 @@ public sealed class MyOrderSummaryResponse
 
     public string Status { get; set; } = string.Empty;
 
+    public bool HasReturnRequest { get; set; }
+
+    public string? ReturnRequestStatus { get; set; }
+
     public decimal Subtotal { get; set; }
 
     public decimal DiscountAmount { get; set; }
@@ -108,10 +112,14 @@ public sealed class OrderDetailsResponse
     public List<OrderStatusHistoryDetailsResponse> StatusHistory { get; set; } = [];
 
     public List<OrderOfferUsageDetailsResponse> OfferUsages { get; set; } = [];
+
+    public List<ReturnRequestListResponse> ReturnRequests { get; set; } = [];
 }
 
 public sealed class OrderItemDetailsResponse
 {
+    public Guid OrderItemId { get; set; }
+
     public Guid? ProductId { get; set; }
 
     public string ProductName { get; set; } = string.Empty;

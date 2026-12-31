@@ -1,5 +1,6 @@
 using Elephanta.Application.Features.Orders.DTOs;
 using Elephanta.Domain.Entities;
+using Elephanta.Domain.Enums;
 using Elephanta.Application.Common;
 
 namespace Elephanta.Application.Features.Orders.Interfaces;
@@ -20,6 +21,45 @@ public interface IOrderService
         CancellationToken cancellationToken = default);
 
     Task<AdminOrderDetailsResponse?> GetOrderDetailsForAdminAsync(Guid orderId);
+
+    Task<PagedResult<ReturnRequestListResponse>> GetReturnRequestsAsync(
+        int pageNumber,
+        int pageSize,
+        ReturnRequestStatus? status = null,
+        CancellationToken cancellationToken = default);
+
+    Task<(AcceptReturnRequestResponse? Response, string? Error, bool IsNotFound, bool IsConflict)> AcceptReturnRequestAsync(
+        Guid returnRequestId,
+        Guid? changedByUserId,
+        CancellationToken cancellationToken = default);
+
+    Task<(RejectReturnRequestResponse? Response, string? Error, bool IsNotFound, bool IsConflict)> RejectReturnRequestAsync(
+        Guid returnRequestId,
+        RejectReturnRequest request,
+        Guid? changedByUserId,
+        CancellationToken cancellationToken = default);
+
+    Task<(ShiprocketOrderCreatedResponse? Response, string? Error, bool IsNotFound, bool IsConflict)> CreateShiprocketOrderAsync(
+        Guid orderId,
+        Guid? userId,
+        CancellationToken cancellationToken = default);
+
+    Task<(long? ShipmentId, string? Error, bool IsNotFound, bool IsConflict)> ReadyToShipAsync(
+        Guid orderId,
+        Guid? userId,
+        CancellationToken cancellationToken = default);
+
+    Task<(OrderTrackingResponse? Response, string? Error, bool IsBadRequest)> GetByOrderNumberAsync(
+        string orderNumber,
+        string? phoneNumber,
+        string? email,
+        CancellationToken cancellationToken = default);
+
+    Task<(ReturnRequest? ReturnRequest, string? Error, bool IsConflict)> CreateReturnRequestAsync(
+        Guid orderId,
+        Guid? userId,
+        CreateReturnRequest request,
+        CancellationToken cancellationToken = default);
 
     Task<PlaceOrderResponse> PlaceOrderAsync(
         Guid? userId,

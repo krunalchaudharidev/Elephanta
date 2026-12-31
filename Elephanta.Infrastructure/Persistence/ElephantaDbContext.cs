@@ -51,8 +51,13 @@ public class ElephantaDbContext : DbContext
     public DbSet<OrderItem> OrderItems { get; set; } = null!;
     public DbSet<OrderAddress> OrderAddresses { get; set; } = null!;
     public DbSet<Payment> Payments { get; set; } = null!;
+    public DbSet<PaymentRefund> PaymentRefunds { get; set; } = null!;
     public DbSet<OrderShipment> OrderShipments { get; set; } = null!;
     public DbSet<OrderStatusHistory> OrderStatusHistories { get; set; } = null!;
+
+    public DbSet<ReturnShipment> ReturnShipments { get; set; } = null!;
+
+    public DbSet<ReturnStatusHistory> ReturnStatusHistories { get; set; } = null!;
 
     public DbSet<ReturnRequest> ReturnRequests { get; set; } = null!;
     public DbSet<ReturnRequestItem> ReturnRequestItems { get; set; } = null!;
@@ -77,8 +82,11 @@ public class ElephantaDbContext : DbContext
         modelBuilder.ApplyConfiguration(new OrderItemConfiguration());
         modelBuilder.ApplyConfiguration(new OrderAddressConfiguration());
         modelBuilder.ApplyConfiguration(new PaymentConfiguration());
+        modelBuilder.ApplyConfiguration(new PaymentRefundConfiguration());
         modelBuilder.ApplyConfiguration(new OrderShipmentConfiguration());
         modelBuilder.ApplyConfiguration(new OrderStatusHistoryConfiguration());
+        modelBuilder.ApplyConfiguration(new ReturnShipmentConfiguration());
+        modelBuilder.ApplyConfiguration(new ReturnStatusHistoryConfiguration());
         modelBuilder.ApplyConfiguration(new ReturnRequestConfiguration());
         modelBuilder.ApplyConfiguration(new ReturnRequestItemConfiguration());
         modelBuilder.ApplyConfiguration(new ProductImageConfiguration());
@@ -106,8 +114,11 @@ public class ElephantaDbContext : DbContext
         modelBuilder.Entity<OrderItem>();
         modelBuilder.Entity<OrderAddress>();
         modelBuilder.Entity<Payment>();
+        modelBuilder.Entity<PaymentRefund>();
         modelBuilder.Entity<OrderShipment>();
         modelBuilder.Entity<OrderStatusHistory>();
+        modelBuilder.Entity<ReturnShipment>();
+        modelBuilder.Entity<ReturnStatusHistory>();
         modelBuilder.Entity<ReturnRequest>();
         modelBuilder.Entity<ReturnRequestItem>();
         modelBuilder.Entity<ProductImage>();

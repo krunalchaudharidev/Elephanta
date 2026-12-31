@@ -17,7 +17,7 @@ public class ReturnRequestItemConfiguration : IEntityTypeConfiguration<ReturnReq
         builder.Property(x => x.Quantity).IsRequired();
         builder.Property(x => x.Reason).IsRequired().HasMaxLength(500);
         builder.Property(x => x.CustomerComments).HasMaxLength(2000);
-        builder.Property(x => x.ProofMediaUrls).IsRequired().HasColumnType("jsonb");
+        builder.Property(x => x.ProofMediaIds).IsRequired().HasColumnType("jsonb");
         builder.Property(x => x.ItemStatus)
             .IsRequired()
             .HasConversion<string>()

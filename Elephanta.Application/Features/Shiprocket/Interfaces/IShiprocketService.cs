@@ -19,6 +19,11 @@ public interface IShiprocketService
         CreateCustomOrderRequest request,
         CancellationToken cancellationToken = default);
 
+    Task<CreateReturnOrderResponse> CreateReturnOrderAsync(
+        string token,
+        CreateReturnOrderRequest request,
+        CancellationToken cancellationToken = default);
+
     Task<UpdateCustomOrderResponse> UpdateCustomOrderAsync(
         string token,
         CreateCustomOrderRequest request,

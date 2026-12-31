@@ -16,7 +16,7 @@ partial class ElephantaDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261216070111_AddReturnRefundsTable";
+    public override string LastMigrationId => "20261228151238_AddReturnShipmentsAndReturnStatusHistories";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -805,6 +805,80 @@ partial class ElephantaDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Payments");
             });
 
+        modelBuilder.Entity("Elephanta.Domain.Entities.PaymentRefund", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<string>("AcquirerArn")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<long>("Amount")
+                    .HasColumnType("bigint");
+
+                b.Property<long?>("BaseAmount")
+                    .HasColumnType("bigint");
+
+                b.Property<string>("BatchId")
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Currency")
+                    .HasMaxLength(3)
+                    .HasColumnType("character varying(3)");
+
+                b.Property<string>("FailureReason")
+                    .HasMaxLength(1000)
+                    .HasColumnType("character varying(1000)");
+
+                b.Property<string>("Notes")
+                    .HasColumnType("jsonb");
+
+                b.Property<Guid>("PaymentId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset?>("ProviderCreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ProviderRefundId")
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<string>("Receipt")
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<string>("SpeedProcessed")
+                    .HasMaxLength(50)
+                    .HasColumnType("character varying(50)");
+
+                b.Property<string>("SpeedRequested")
+                    .HasMaxLength(50)
+                    .HasColumnType("character varying(50)");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("character varying(50)");
+
+                b.Property<DateTime?>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("Id");
+
+                b.HasIndex("PaymentId");
+
+                b.HasIndex("ProviderRefundId")
+                    .IsUnique();
+
+                b.ToTable("PaymentRefunds");
+            });
+
         modelBuilder.Entity("Elephanta.Domain.Entities.Product", b =>
             {
                 b.Property<Guid>("Id")
@@ -839,6 +913,11 @@ partial class ElephantaDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<bool>("IsFeatured")
                     .HasColumnType("boolean");
+
+                b.Property<bool>("IsNonReturnableItem")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(false);
 
                 b.Property<string>("Name")
                     .IsRequired()
@@ -1148,7 +1227,7 @@ partial class ElephantaDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("OrderItemId")
                     .HasColumnType("uuid");
 
-                b.Property<string>("ProofMediaUrls")
+                b.Property<string>("ProofMediaIds")
                     .IsRequired()
                     .HasColumnType("jsonb");
 
@@ -1183,6 +1262,143 @@ partial class ElephantaDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("CK_ReturnRequestItems_Quantity_Positive", "\"Quantity\" > 0");
                     });
+            });
+
+        modelBuilder.Entity("Elephanta.Domain.Entities.ReturnShipment", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<string>("AwbCode")
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<decimal>("BreadthCm")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<int?>("CourierCompanyId")
+                    .HasColumnType("integer");
+
+                b.Property<string>("CourierName")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset?>("DeliveredAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset?>("EstimatedDeliveryDate")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<decimal>("HeightCm")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<string>("InvoiceUrl")
+                    .HasColumnType("text");
+
+                b.Property<bool>("IsPickupScheduled")
+                    .HasColumnType("boolean");
+
+                b.Property<string>("LabelUrl")
+                    .HasColumnType("text");
+
+                b.Property<string>("LastWebhookPayload")
+                    .HasColumnType("text");
+
+                b.Property<decimal>("LengthCm")
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<string>("ManifestUrl")
+                    .HasColumnType("text");
+
+                b.Property<string>("Note")
+                    .HasMaxLength(1000)
+                    .HasColumnType("character varying(1000)");
+
+                b.Property<string>("PickupLocation")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<DateTimeOffset?>("PickupScheduledDate")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("ReturnRequestId")
+                    .HasColumnType("uuid");
+
+                b.Property<long?>("ShipmentId")
+                    .HasColumnType("bigint");
+
+                b.Property<string>("ShipmentStatus")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("character varying(50)");
+
+                b.Property<long?>("ShiprocketOrderId")
+                    .HasColumnType("bigint");
+
+                b.Property<string>("TrackingUrl")
+                    .HasColumnType("text");
+
+                b.Property<DateTime?>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<decimal>("WeightKg")
+                    .HasColumnType("decimal(18,3)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AwbCode");
+
+                b.HasIndex("ReturnRequestId");
+
+                b.HasIndex("ShipmentId");
+
+                b.HasIndex("ShiprocketOrderId");
+
+                b.ToTable("ReturnShipments");
+            });
+
+        modelBuilder.Entity("Elephanta.Domain.Entities.ReturnStatusHistory", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<Guid?>("ChangedByUserId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("NewStatus")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("character varying(50)");
+
+                b.Property<string>("Note")
+                    .HasMaxLength(1000)
+                    .HasColumnType("character varying(1000)");
+
+                b.Property<string>("PreviousStatus")
+                    .HasMaxLength(50)
+                    .HasColumnType("character varying(50)");
+
+                b.Property<Guid>("ReturnRequestId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTime?>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ChangedByUserId");
+
+                b.HasIndex("ReturnRequestId", "CreatedAt");
+
+                b.ToTable("ReturnStatusHistories");
             });
 
         modelBuilder.Entity("Elephanta.Domain.Entities.Role", b =>
@@ -1581,6 +1797,17 @@ partial class ElephantaDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Order");
             });
 
+        modelBuilder.Entity("Elephanta.Domain.Entities.PaymentRefund", b =>
+            {
+                b.HasOne("Elephanta.Domain.Entities.Payment", "Payment")
+                    .WithMany("Refunds")
+                    .HasForeignKey("PaymentId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Payment");
+            });
+
         modelBuilder.Entity("Elephanta.Domain.Entities.Product", b =>
             {
                 b.HasOne("Elephanta.Domain.Entities.Category", "Category")
@@ -1691,6 +1918,33 @@ partial class ElephantaDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("ReturnRequest");
             });
 
+        modelBuilder.Entity("Elephanta.Domain.Entities.ReturnShipment", b =>
+            {
+                b.HasOne("Elephanta.Domain.Entities.ReturnRequest", "ReturnRequest")
+                    .WithMany("ReturnShipments")
+                    .HasForeignKey("ReturnRequestId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("ReturnRequest");
+            });
+
+        modelBuilder.Entity("Elephanta.Domain.Entities.ReturnStatusHistory", b =>
+            {
+                b.HasOne("Elephanta.Domain.Entities.User", null)
+                    .WithMany()
+                    .HasForeignKey("ChangedByUserId")
+                    .OnDelete(DeleteBehavior.SetNull);
+
+                b.HasOne("Elephanta.Domain.Entities.ReturnRequest", "ReturnRequest")
+                    .WithMany("StatusHistories")
+                    .HasForeignKey("ReturnRequestId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("ReturnRequest");
+            });
+
         modelBuilder.Entity("Elephanta.Domain.Entities.UserAddress", b =>
             {
                 b.HasOne("Elephanta.Domain.Entities.User", "User")
@@ -1774,6 +2028,11 @@ partial class ElephantaDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("ReturnRequestItems");
             });
 
+        modelBuilder.Entity("Elephanta.Domain.Entities.Payment", b =>
+            {
+                b.Navigation("Refunds");
+            });
+
         modelBuilder.Entity("Elephanta.Domain.Entities.Product", b =>
             {
                 b.Navigation("Faqs");
@@ -1791,6 +2050,10 @@ partial class ElephantaDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Elephanta.Domain.Entities.ReturnRequest", b =>
             {
                 b.Navigation("Items");
+
+                b.Navigation("ReturnShipments");
+
+                b.Navigation("StatusHistories");
             });
 
         modelBuilder.Entity("Elephanta.Domain.Entities.Role", b =>

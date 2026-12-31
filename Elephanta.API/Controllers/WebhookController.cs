@@ -21,6 +21,7 @@ public class WebhookController : ControllerBase
 {
     private readonly IOrderRepository _orderRepository;
     private readonly IOrderShipmentRepository _orderShipmentRepository;
+    private readonly IReturnRequestRepository _returnRequestRepository;
     private readonly IPaymentRepository _paymentRepository;
     private readonly IOrderService _orderService;
     private readonly IUserRepository _userRepository;
@@ -29,6 +30,7 @@ public class WebhookController : ControllerBase
     public WebhookController(
         IOrderRepository orderRepository,
         IOrderShipmentRepository orderShipmentRepository,
+        IReturnRequestRepository returnRequestRepository,
         IPaymentRepository paymentRepository,
         IOrderService orderService,
         IUserRepository userRepository,
@@ -36,6 +38,7 @@ public class WebhookController : ControllerBase
     {
         _orderRepository = orderRepository;
         _orderShipmentRepository = orderShipmentRepository;
+        _returnRequestRepository = returnRequestRepository;
         _paymentRepository = paymentRepository;
         _orderService = orderService;
         _userRepository = userRepository;
@@ -44,7 +47,102 @@ public class WebhookController : ControllerBase
 
     [HttpPost("shiprocket")]
     [AllowAnonymous]
-    public async Task<IActionResult> ShiprocketAsync([FromBody] ShiprocketWebhookRequest payload)
+    public async Task<IActionResult> ShiprocketAsync(
+        [FromBody] ShiprocketWebhookRequest payload,
+        CancellationToken cancellationToken)
+    {
+        var returnResult = await ProcessReturnOrderWebhookAsync(payload, cancellationToken);
+        if (returnResult is not null)
+        {
+            return returnResult;
+        }
+
+        return await ProcessOrderWebhookAsync(payload, cancellationToken);
+    }
+
+    private async Task<IActionResult?> ProcessReturnOrderWebhookAsync(
+        ShiprocketWebhookRequest payload,
+        CancellationToken cancellationToken)
+    {
+        var returnShipment = !string.IsNullOrWhiteSpace(payload.ChannelOrderId)
+            ? await _returnRequestRepository.GetReturnShipmentByReturnNumberAsync(
+                payload.ChannelOrderId,
+                cancellationToken)
+            : null;
+
+        if (returnShipment is null &&
+            long.TryParse(payload.OrderId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var returnShiprocketOrderId))
+        {
+            returnShipment = await _returnRequestRepository.GetReturnShipmentByShiprocketOrderIdAsync(
+                returnShiprocketOrderId,
+                cancellationToken);
+        }
+
+        if (returnShipment is null)
+        {
+            return null;
+        }
+
+        if (!TryParseShipmentStatus(payload, out var returnShipmentStatus))
+        {
+            return BadRequest(new ApiResponse(false, "A supported shipment status is required."));
+        }
+
+        var now = DateTime.UtcNow;
+        returnShipment.ShipmentStatus = returnShipmentStatus;
+        returnShipment.AwbCode = GetAwbCode(payload.Awb) ?? returnShipment.AwbCode;
+        returnShipment.CourierName = payload.CourierName ?? returnShipment.CourierName;
+        returnShipment.EstimatedDeliveryDate = DateTimeConverter.ParseShiprocketTimestamp(payload.EstimatedDeliveryTime)
+            ?? returnShipment.EstimatedDeliveryDate;
+        returnShipment.LastWebhookPayload = JsonSerializer.Serialize(payload);
+        returnShipment.UpdatedAt = now;
+
+        if (returnShipmentStatus is ShiprocketShipmentStatus.PickupScheduled or
+            ShiprocketShipmentStatus.OutForPickup or
+            ShiprocketShipmentStatus.PickedUp)
+        {
+            returnShipment.IsPickupScheduled = true;
+            returnShipment.PickupScheduledDate = DateTimeConverter.ParseShiprocketTimestamp(payload.CurrentTimestamp)
+                ?? returnShipment.PickupScheduledDate
+                ?? DateTimeOffset.UtcNow;
+        }
+
+        if (returnShipmentStatus is ShiprocketShipmentStatus.Delivered or ShiprocketShipmentStatus.Fulfilled)
+        {
+            returnShipment.DeliveredAt = DateTimeConverter.ParseShiprocketTimestamp(payload.CurrentTimestamp)
+                ?? returnShipment.DeliveredAt
+                ?? DateTimeOffset.UtcNow;
+        }
+
+        var nextReturnStatus = MapToReturnRequestStatus(returnShipmentStatus);
+        var returnRequest = returnShipment.ReturnRequest;
+        if (nextReturnStatus.HasValue &&
+            returnRequest.Status is not (ReturnRequestStatus.Rejected or ReturnRequestStatus.Refunded) &&
+            returnRequest.Status != nextReturnStatus.Value)
+        {
+            var previousReturnStatus = returnRequest.Status;
+            returnRequest.Status = nextReturnStatus.Value;
+            var returnWebhookAdminEmail = _configuration["Registration:AdminUser:Email"] ?? "admin@elephanta.local";
+            var returnWebhookAdminUser = await _userRepository.GetByEmailWithRolesAsync(returnWebhookAdminEmail);
+            returnRequest.StatusHistories.Add(new ReturnStatusHistory
+            {
+                Id = Guid.NewGuid(),
+                ReturnRequestId = returnRequest.Id,
+                PreviousStatus = previousReturnStatus.ToString(),
+                NewStatus = returnRequest.Status.ToString(),
+                Note = $"Return status updated by Shiprocket webhook: {returnShipmentStatus}.",
+                ChangedByUserId = returnWebhookAdminUser?.Id,
+                CreatedAt = now
+            });
+        }
+
+        await _returnRequestRepository.UpdateReturnShipmentAsync(returnShipment, cancellationToken);
+        return Ok(new ApiResponse(true, "Shiprocket return webhook processed successfully."));
+    }
+
+    private async Task<IActionResult> ProcessOrderWebhookAsync(
+        ShiprocketWebhookRequest payload,
+        CancellationToken cancellationToken)
     {
         var orderShipment = !string.IsNullOrWhiteSpace(payload.ChannelOrderId)
             ? await _orderShipmentRepository.GetByOrderNumberAsync(payload.ChannelOrderId)
@@ -330,6 +428,22 @@ public class WebhookController : ControllerBase
             ShiprocketShipmentStatus.ReachedAtDestinationHub or
             ShiprocketShipmentStatus.PickedUp => OrderStatus.Shipped,
             _ => OrderStatus.Processing
+        };
+    }
+
+    private static ReturnRequestStatus? MapToReturnRequestStatus(ShiprocketShipmentStatus shipmentStatus)
+    {
+        return shipmentStatus switch
+        {
+            ShiprocketShipmentStatus.PickupScheduled or
+            ShiprocketShipmentStatus.OutForPickup or
+            ShiprocketShipmentStatus.PickedUp or
+            ShiprocketShipmentStatus.Shipped or
+            ShiprocketShipmentStatus.InTransit or
+            ShiprocketShipmentStatus.ReachedAtDestinationHub or
+            ShiprocketShipmentStatus.OutForDelivery => ReturnRequestStatus.PickupScheduled,
+            ShiprocketShipmentStatus.Delivered or ShiprocketShipmentStatus.Fulfilled => ReturnRequestStatus.Received,
+            _ => null
         };
     }
 }
