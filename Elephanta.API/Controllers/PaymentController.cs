@@ -55,13 +55,11 @@ public sealed class PaymentController : ControllerBase
     [HttpPost("{id:guid}/refund")]
     public async Task<IActionResult> RefundPayment(
         Guid id,
-        [FromBody] RazorPaymentRefundRequest request,
         CancellationToken cancellationToken)
     {
         var changedByUserId = ClaimsHelper.GetUserIdFromClaims(User);
         var result = await _paymentService.RefundPaymentAsync(
             id,
-            request.Amount,
             changedByUserId,
             cancellationToken);
         return result.Outcome switch

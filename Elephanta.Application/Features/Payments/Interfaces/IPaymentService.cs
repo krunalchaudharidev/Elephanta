@@ -20,7 +20,6 @@ public interface IPaymentService
 
     Task<PaymentRefundOperationResult> RefundPaymentAsync(
         Guid paymentId,
-        long amount,
         Guid? changedByUserId,
         CancellationToken cancellationToken = default);
 }

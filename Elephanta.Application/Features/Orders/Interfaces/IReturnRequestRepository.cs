@@ -37,6 +37,14 @@ public interface IReturnRequestRepository
         long shiprocketOrderId,
         CancellationToken cancellationToken = default);
 
+    Task<ReturnShipment?> GetReturnShipmentByShipmentIdAsync(
+        long shipmentId,
+        CancellationToken cancellationToken = default);
+
+    Task<ReturnShipment?> GetReturnShipmentByReturnRequestIdAsync(
+        Guid returnRequestId,
+        CancellationToken cancellationToken = default);
+
     Task UpdateReturnShipmentAsync(
         ReturnShipment returnShipment,
         CancellationToken cancellationToken = default);

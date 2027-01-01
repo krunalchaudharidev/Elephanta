@@ -27,6 +27,7 @@ public class ShiprocketService : IShiprocketService
     private readonly IShiprocketAuthService _authService;
     private readonly IOrderShipmentRepository _orderShipmentRepository;
     private readonly IOrderRepository _orderRepository;
+    private readonly IReturnRequestRepository _returnRequestRepository;
     private readonly IServiceScopeFactory _serviceScopeFactory;
 
     public ShiprocketService(
@@ -34,12 +35,14 @@ public class ShiprocketService : IShiprocketService
         IShiprocketAuthService authService,
         IOrderShipmentRepository orderShipmentRepository,
         IOrderRepository orderRepository,
+        IReturnRequestRepository returnRequestRepository,
         IServiceScopeFactory serviceScopeFactory)
     {
         _configuration = configuration;
         _authService = authService;
         _orderShipmentRepository = orderShipmentRepository;
         _orderRepository = orderRepository;
+        _returnRequestRepository = returnRequestRepository;
         _serviceScopeFactory = serviceScopeFactory;
     }
 
@@ -419,18 +422,34 @@ public class ShiprocketService : IShiprocketService
         }
 
         var orderShipment = await _orderShipmentRepository.GetByShipmentIdAsync(request.ShipmentId!.Value);
-        if (orderShipment is null)
+        if (orderShipment is not null)
         {
-            throw new InvalidOperationException($"No OrderShipment was found for shipment '{request.ShipmentId}'.");
+            orderShipment.AwbCode = awbData.AwbCode;
+            orderShipment.CourierCompanyId = awbData.CourierCompanyId;
+            orderShipment.CourierName = awbData.CourierName;
+            orderShipment.ShipmentStatus = ShiprocketShipmentStatus.AwbAssigned;
+            orderShipment.UpdatedAt = DateTime.UtcNow;
+            orderShipment.Note = "Airway Bill number has been generated successfully.";
+            await _orderShipmentRepository.UpdateAsync(orderShipment);
         }
+        else
+        {
+            var returnShipment = await _returnRequestRepository.GetReturnShipmentByShipmentIdAsync(
+                request.ShipmentId.Value,
+                cancellationToken);
+            if (returnShipment is null)
+            {
+                throw new InvalidOperationException($"No order or return shipment was found for shipment '{request.ShipmentId}'.");
+            }
 
-        orderShipment.AwbCode = awbData.AwbCode;
-        orderShipment.CourierCompanyId = awbData.CourierCompanyId;
-        orderShipment.CourierName = awbData.CourierName;
-        orderShipment.ShipmentStatus = ShiprocketShipmentStatus.AwbAssigned;
-        orderShipment.UpdatedAt = DateTime.UtcNow;
-        orderShipment.Note = "Airway Bill number has been generated successfully.";
-        await _orderShipmentRepository.UpdateAsync(orderShipment);
+            returnShipment.AwbCode = awbData.AwbCode;
+            returnShipment.CourierCompanyId = awbData.CourierCompanyId;
+            returnShipment.CourierName = awbData.CourierName;
+            returnShipment.ShipmentStatus = ShiprocketShipmentStatus.AwbAssigned;
+            returnShipment.UpdatedAt = DateTime.UtcNow;
+            returnShipment.Note = "Airway Bill number has been generated successfully.";
+            await _returnRequestRepository.UpdateReturnShipmentAsync(returnShipment, cancellationToken);
+        }
 
         return generateAwbResponse;
     }

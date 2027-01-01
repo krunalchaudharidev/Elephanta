@@ -367,6 +367,15 @@ public class OrderService : IOrderService
             AwbCode = shiprocketResponse.AwbCode,
             CourierCompanyId = courierCompany.CourierCompanyId,
             CourierName = courierCompany.CourierName,
+            PickupLocation = string.Join(", ", new[]
+            {
+                pickupAddress.AddressLine1,
+                pickupAddress.AddressLine2,
+                pickupAddress.City,
+                pickupAddress.State,
+                pickupAddress.PostalCode,
+                pickupAddress.Country
+            }.Where(part => !string.IsNullOrWhiteSpace(part))),
             WeightKg = orderShipment.WeightKg,
             LengthCm = orderShipment.LengthCm,
             BreadthCm = orderShipment.BreadthCm,
@@ -589,6 +598,85 @@ public class OrderService : IOrderService
             token,
             pickupRequest,
             cancellationToken);
+
+        return (shipmentId, null, false, false);
+    }
+
+    public async Task<(long? ShipmentId, string? Error, bool IsNotFound, bool IsConflict)> ReadyToShipReturnAsync(
+        Guid returnRequestId,
+        Guid? userId,
+        CancellationToken cancellationToken = default)
+    {
+        var returnShipment = await _returnRequestRepository.GetReturnShipmentByReturnRequestIdAsync(
+            returnRequestId,
+            cancellationToken);
+        if (returnShipment is null)
+        {
+            return (null, "Return shipment not found.", true, false);
+        }
+
+        var returnRequest = returnShipment.ReturnRequest;
+        if (returnRequest.Status != ReturnRequestStatus.Approved)
+        {
+            return (null, "Only approved return requests can be readied for pickup.", false, true);
+        }
+
+        if (returnShipment.ShipmentId is null)
+        {
+            return (null, "Shiprocket return shipment has not been created for this request.", false, true);
+        }
+
+        var shipmentId = returnShipment.ShipmentId.Value;
+        var token = await _shiprocketService.GenerateTokenAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(returnShipment.AwbCode))
+        {
+            await _shiprocketService.GenerateAwbForShipmentAsync(
+                token,
+                new GenerateAwbRequest
+                {
+                    ShipmentId = shipmentId,
+                    CourierId = returnShipment.CourierCompanyId,
+                    IsReturn = 1
+                },
+                cancellationToken);
+
+            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+        }
+
+        var pickupResponse = await _shiprocketService.RequestShipmentPickupAsync(
+            userId,
+            token,
+            new RequestShipmentPickupRequest
+            {
+                ShipmentIds = [shipmentId]
+            },
+            cancellationToken);
+
+        var previousStatus = returnRequest.Status;
+        returnRequest.Status = ReturnRequestStatus.PickupScheduled;
+        returnRequest.StatusHistories.Add(new ReturnStatusHistory
+        {
+            Id = Guid.NewGuid(),
+            ReturnRequestId = returnRequest.Id,
+            PreviousStatus = previousStatus.ToString(),
+            NewStatus = returnRequest.Status.ToString(),
+            Note = "Return shipment pickup has been requested.",
+            ChangedByUserId = userId,
+            CreatedAt = DateTime.UtcNow
+        });
+
+        returnShipment.ShipmentStatus = ShiprocketShipmentStatus.PickupScheduled;
+        returnShipment.IsPickupScheduled = true;
+        returnShipment.PickupScheduledDate = DateTimeOffset.TryParse(
+            pickupResponse.Response?.PickupScheduledDate,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal,
+            out var pickupScheduledDate)
+                ? pickupScheduledDate.ToUniversalTime()
+                : DateTimeOffset.UtcNow;
+        returnShipment.UpdatedAt = DateTime.UtcNow;
+        returnShipment.Note = "Courier pickup request has been submitted.";
+        await _returnRequestRepository.UpdateReturnShipmentAsync(returnShipment, cancellationToken);
 
         return (shipmentId, null, false, false);
     }

@@ -184,6 +184,24 @@ public class ReturnRequestRepository : IReturnRequestRepository
                 cancellationToken);
     }
 
+    public Task<ReturnShipment?> GetReturnShipmentByShipmentIdAsync(
+        long shipmentId,
+        CancellationToken cancellationToken = default)
+    {
+        return _db.ReturnShipments
+            .FirstOrDefaultAsync(shipment => shipment.ShipmentId == shipmentId, cancellationToken);
+    }
+
+    public Task<ReturnShipment?> GetReturnShipmentByReturnRequestIdAsync(
+        Guid returnRequestId,
+        CancellationToken cancellationToken = default)
+    {
+        return _db.ReturnShipments
+            .Include(shipment => shipment.ReturnRequest)
+                .ThenInclude(returnRequest => returnRequest.StatusHistories)
+            .FirstOrDefaultAsync(shipment => shipment.ReturnRequestId == returnRequestId, cancellationToken);
+    }
+
     public Task<ReturnShipment?> GetReturnShipmentByShiprocketOrderIdAsync(
         long shiprocketOrderId,
         CancellationToken cancellationToken = default)

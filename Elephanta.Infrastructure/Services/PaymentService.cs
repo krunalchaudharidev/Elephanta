@@ -208,15 +208,9 @@ public sealed class PaymentService : IPaymentService
 
     public async Task<PaymentRefundOperationResult> RefundPaymentAsync(
         Guid paymentId,
-        long amount,
         Guid? changedByUserId,
         CancellationToken cancellationToken = default)
     {
-        if (amount <= 0)
-        {
-            return Result(PaymentRefundOutcome.InvalidRequest, "Amount must be greater than zero paise.");
-        }
-
         var payment = await _paymentRepository.GetByIdAsync(paymentId);
         if (payment is null)
         {
@@ -230,6 +224,31 @@ public sealed class PaymentService : IPaymentService
         {
             return Result(PaymentRefundOutcome.Conflict, "Only paid Razorpay prepaid payments can be refunded.");
         }
+
+        var refundEligibleReturnRequests = await _returnRequestRepository.GetByOrderIdWithDetailsAsync(
+            payment.OrderId,
+            cancellationToken);
+        var refundReturnRequest = refundEligibleReturnRequests.FirstOrDefault(request =>
+            request.Status is ReturnRequestStatus.PartiallyApproved or
+                ReturnRequestStatus.Approved or
+                ReturnRequestStatus.PickupScheduled or
+                ReturnRequestStatus.Received);
+        if (refundReturnRequest is null)
+        {
+            return Result(PaymentRefundOutcome.Conflict, "No approved return request is available to refund.");
+        }
+
+        var refundAmountInPaise = refundReturnRequest.TotalRefundAmount * 100m;
+        if (refundAmountInPaise <= 0 ||
+            refundAmountInPaise != decimal.Truncate(refundAmountInPaise) ||
+            refundAmountInPaise > long.MaxValue)
+        {
+            return Result(
+                PaymentRefundOutcome.InvalidRequest,
+                "The return request refund amount must be positive and representable in paise.");
+        }
+
+        var amount = decimal.ToInt64(refundAmountInPaise);
 
         var maximumRefundAmount = payment.Amount * 100m;
         if (maximumRefundAmount != decimal.Truncate(maximumRefundAmount) || maximumRefundAmount > long.MaxValue)
@@ -329,27 +348,23 @@ public sealed class PaymentService : IPaymentService
                 await _orderRepository.UpdateAsync(order);
             }
 
-            var returnRequests = await _returnRequestRepository.GetByOrderIdWithDetailsAsync(
-                payment.OrderId,
-                cancellationToken);
-            foreach (var returnRequest in returnRequests.Where(returnRequest =>
-                         returnRequest.Status is ReturnRequestStatus.PartiallyApproved or
-                             ReturnRequestStatus.Approved or
-                             ReturnRequestStatus.PickupScheduled or
-                             ReturnRequestStatus.Received))
+            if (refundReturnRequest.Status is ReturnRequestStatus.PartiallyApproved or
+                ReturnRequestStatus.Approved or
+                ReturnRequestStatus.PickupScheduled or
+                ReturnRequestStatus.Received)
             {
-                var previousStatus = returnRequest.Status;
-                returnRequest.Status = ReturnRequestStatus.Refunded;
-                returnRequest.StatusHistories.Add(new ReturnStatusHistory
+                var previousReturnStatus = refundReturnRequest.Status;
+                refundReturnRequest.Status = ReturnRequestStatus.Refunded;
+                refundReturnRequest.StatusHistories.Add(new ReturnStatusHistory
                 {
                     Id = Guid.NewGuid(),
-                    ReturnRequestId = returnRequest.Id,
-                    PreviousStatus = previousStatus.ToString(),
-                    NewStatus = returnRequest.Status.ToString(),
+                    ReturnRequestId = refundReturnRequest.Id,
+                    PreviousStatus = previousReturnStatus.ToString(),
+                    NewStatus = refundReturnRequest.Status.ToString(),
                     Note = $"Return request marked refunded after refund {refund.Id} was processed.",
                     ChangedByUserId = changedByUserId
                 });
-                await _returnRequestRepository.UpdateAsync(returnRequest, cancellationToken);
+                await _returnRequestRepository.UpdateAsync(refundReturnRequest, cancellationToken);
             }
         }
 

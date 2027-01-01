@@ -49,6 +49,11 @@ public interface IOrderService
         Guid? userId,
         CancellationToken cancellationToken = default);
 
+    Task<(long? ShipmentId, string? Error, bool IsNotFound, bool IsConflict)> ReadyToShipReturnAsync(
+        Guid returnRequestId,
+        Guid? userId,
+        CancellationToken cancellationToken = default);
+
     Task<(OrderTrackingResponse? Response, string? Error, bool IsBadRequest)> GetByOrderNumberAsync(
         string orderNumber,
         string? phoneNumber,

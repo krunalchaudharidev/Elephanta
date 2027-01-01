@@ -12,6 +12,9 @@ public sealed class GenerateAwbRequest
     [JsonPropertyName("courier_id")]
     public int? CourierId { get; set; }
 
+    [JsonPropertyName("is_return")]
+    public int? IsReturn { get; set; }
+
     [JsonPropertyName("status")]
     public string? Status { get; set; }
 }

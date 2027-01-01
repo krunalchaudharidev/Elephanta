@@ -348,6 +348,32 @@ public class OrderController : ControllerBase
             new { ShipmentId = result.ShipmentId.Value }));
     }
 
+    [HttpPost("ready-to-ship/return/{returnRequestId:guid}")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> ReadyToShipReturnAsync(
+        Guid returnRequestId,
+        CancellationToken cancellationToken)
+    {
+        var userId = ClaimsHelper.GetUserIdFromClaims(User);
+        var result = await _orderService.ReadyToShipReturnAsync(returnRequestId, userId, cancellationToken);
+        if (result.ShipmentId is null)
+        {
+            if (result.IsNotFound)
+            {
+                return NotFound(new ApiResponse(false, result.Error));
+            }
+
+            return result.IsConflict
+                ? Conflict(new ApiResponse(false, result.Error))
+                : BadRequest(new ApiResponse(false, result.Error));
+        }
+
+        return Ok(new ApiResponse<object>(
+            true,
+            "Return shipment is ready for pickup.",
+            new { ShipmentId = result.ShipmentId.Value }));
+    }
+
     [HttpPost("download-label/{orderId:guid}")]
     [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     public async Task<IActionResult> DownloadLabelAsync(
